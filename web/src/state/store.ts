@@ -19,6 +19,7 @@ import {
   readerPage,
   switchTab,
 } from '../core/nav';
+import { normalizeFolders } from '../core/library';
 import { normalizeTypePrefs } from '../core/typography';
 import type {
   Doc,
@@ -51,6 +52,7 @@ export function createInitialState(settings: Settings = DEFAULT_SETTINGS): State
     searchResults: [],
     stats: null,
     bookmarks: [],
+    folders: [],
     overlay: 'none',
     nav: INITIAL_NAV,
   };
@@ -184,6 +186,21 @@ export function reduce(state: State, action: StateAction): State {
         bookmarks: state.bookmarks.includes(action.docId)
           ? state.bookmarks.filter((id) => id !== action.docId)
           : [...state.bookmarks, action.docId],
+      };
+
+    case 'folders/loaded':
+      return { ...state, folders: normalizeFolders(action.folders) };
+
+    case 'folder/created': {
+      const next = normalizeFolders([...state.folders, action.folder]);
+      return next.length === state.folders.length ? state : { ...state, folders: next };
+    }
+
+    case 'folder/deleted':
+      return {
+        ...state,
+        folders: state.folders.filter((f) => f !== action.folder),
+        docs: state.docs.map((d) => (d.folder === action.folder ? { ...d, folder: null } : d)),
       };
 
     case 'overlay/opened':

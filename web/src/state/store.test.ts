@@ -280,3 +280,37 @@ describe('导航状态（nav）', () => {
     expect(s.readerStatus).toBe('idle');
   });
 });
+
+describe('文件夹状态（folders）', () => {
+  it('folders/loaded、folder/created、folder/deleted 维护列表并在删除时清理文档 folder', () => {
+    let s = reduce(createInitialState(), {
+      type: 'docs/loaded',
+      docs: [
+        {
+          id: 'd1',
+          title: 'D1',
+          text: '# D1',
+          encoding: 'utf-8',
+          source: { kind: 'inline' },
+          fingerprint: null,
+          importedAt: 1,
+          lastReadAt: null,
+          progress: null,
+          folder: '备考',
+        },
+      ],
+    });
+    s = reduce(s, { type: 'folders/loaded', folders: [' 备考 ', '备考', ''] });
+    expect(s.folders).toEqual(['备考']);
+
+    s = reduce(s, { type: 'folder/created', folder: '阅读' });
+    expect(s.folders).toEqual(['备考', '阅读']);
+
+    s = reduce(s, { type: 'folder/created', folder: '阅读' });
+    expect(s.folders).toEqual(['备考', '阅读']);
+
+    s = reduce(s, { type: 'folder/deleted', folder: '备考' });
+    expect(s.folders).toEqual(['阅读']);
+    expect(s.docs[0]?.folder).toBeNull();
+  });
+});

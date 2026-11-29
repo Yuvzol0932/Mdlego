@@ -397,4 +397,42 @@ describe('extractTitle', () => {
   it('中文标题正确处理', () => {
     expect(extractTitle('# 考研英语核心词根笔记')).toBe('考研英语核心词根笔记');
   });
+
+  it('清理标题中的行内 LaTeX 公式', () => {
+    expect(extractTitle('# 2. 第二段：核心三连击（痛点 $\\rightarrow$ 做法 $\\rightarrow$ 好处）')).toBe(
+      '2. 第二段：核心三连击（痛点 → 做法 → 好处）',
+    );
+  });
+});
+
+describe('renderMarkdown — 离线 LaTeX 公式渲染', () => {
+  it('行内公式渲染用户截图中的箭头表达式且目录纯文本同步净化', () => {
+    const src = '## 2. 第二段：核心三连击（痛点 $\\rightarrow$ 做法 $\\rightarrow$ 好处）\n\n正文引用 $\\alpha + \\beta$ 与 \\(a + b\\)。';
+    const { html, toc, blockTexts } = renderMarkdown(src);
+    expect(html).toContain('class="md-math md-math--inline"');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('→');
+    expect(html).not.toContain('$\\rightarrow$');
+    expect(html).not.toContain('katex-mathml');
+    expect(toc[0]?.text).toBe('2. 第二段：核心三连击（痛点 → 做法 → 好处）');
+    const headingText = blockTexts.get(toc[0]?.bid ?? '') ?? '';
+    expect(headingText).toBe('2. 第二段：核心三连击（痛点 → 做法 → 好处）');
+  });
+
+  it('块级 $$...$$ 与 \\[...\\] 正常渲染并分配 data-bid', () => {
+    const src = '$$\nE = mc^2\n$$\n\n\\[a^2 + b^2 = c^2\\]';
+    const { html, blockCount, blockIds } = renderMarkdown(src);
+    expect(html).toContain('class="md-math md-math--block"');
+    expect(html).toContain('data-kind="math"');
+    expect(blockCount).toBe(2);
+    expect(blockIds).toHaveLength(2);
+  });
+
+  it('行内代码中的 $...$ 与货币价格 $10 到 $20 保持原样', () => {
+    const src = '代码 `$\\rightarrow$` 与价格 $10 到 $20 之间。';
+    const { html } = renderMarkdown(src);
+    expect(html).toContain('<code>$\\rightarrow$</code>');
+    expect(html).toContain('价格 $10 到 $20 之间');
+    expect(html).not.toContain('class="katex"');
+  });
 });

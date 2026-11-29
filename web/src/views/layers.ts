@@ -59,10 +59,12 @@ export interface LayerHandlers {
   wordbookClearWords: () => void;
   wordbookClearHistory: () => void;
   wordbookSwitchTab: (tab: WordbookTab) => void;
-  /** 标签/文件夹面板的三个写操作（面板每次点击立即生效）。 */
+  /** 标签/文件夹面板的写操作（面板每次点击立即生效）。 */
   addTag: (docIds: readonly string[], tag: string) => void;
   removeTag: (docIds: readonly string[], tag: string) => void;
   setFolder: (docIds: readonly string[], folder: string | null) => void;
+  createFolder?: (folder: string) => void;
+  deleteFolder?: (folder: string) => void;
   /** 排版面板里改设置要派发的 action（面板自身只改 state，不做 IO）。 */
   dispatch: (action: StateAction) => void;
   /** 当前生效的动效强度（决定是否挂下拉手势）。 */
@@ -82,7 +84,7 @@ export function createLayerHost(root: HTMLElement, handlers: LayerHandlers): Lay
   let menuSpecRef: MenuSpec | null = null;
   let menuDrag: SheetDragControl | null = null;
   let typeset: { readonly sheet: SheetView; readonly layer: HTMLElement; readonly drag: SheetDragControl } | null = null;
-  let collection: { readonly sheet: CollectionSheet; readonly layer: HTMLElement; readonly drag: SheetDragControl } | null = null;
+  let collection: { readonly sheet: CollectionSheet; readonly layer: HTMLElement; readonly drag: SheetDragControl; readonly spec: CollectionSpec } | null = null;
   let coverEditor: { readonly sheet: CoverEditorSheet; readonly layer: HTMLElement; readonly drag: SheetDragControl; readonly docId: string } | null = null;
   let marksSheet: { readonly sheet: MarksSheet; readonly layer: HTMLElement; readonly drag: SheetDragControl } | null = null;
   let noteSheet: { readonly sheet: NoteSheet; readonly layer: HTMLElement; readonly drag: SheetDragControl } | null = null;
@@ -207,11 +209,18 @@ export function createLayerHost(root: HTMLElement, handlers: LayerHandlers): Lay
       if (layers.includes('collection')) {
         const spec = handlers.collectionSpec();
         if (spec !== null) {
+          if (collection !== null && collection.spec !== spec) {
+            collection.drag.destroy();
+            collection.layer.remove();
+            collection = null;
+          }
           if (collection === null) {
             const sheet = createCollectionSheet(spec, state, {
               addTag: (tag) => handlers.addTag(spec.docIds, tag),
               removeTag: (tag) => handlers.removeTag(spec.docIds, tag),
               setFolder: (folder) => handlers.setFolder(spec.docIds, folder),
+              ...(handlers.createFolder ? { createFolder: handlers.createFolder } : {}),
+              ...(handlers.deleteFolder ? { deleteFolder: handlers.deleteFolder } : {}),
               close: () => handlers.close('collection'),
             });
             const layer = sheetLayer(sheet.el, () => handlers.close('collection'), {
@@ -227,7 +236,7 @@ export function createLayerHost(root: HTMLElement, handlers: LayerHandlers): Lay
               durationMs: sheetDuration(handlers.motionLevel()),
               onDismiss: () => handlers.close('collection'),
             });
-            collection = { sheet, layer, drag };
+            collection = { sheet, layer, drag, spec };
             root.append(layer);
           }
           collection.sheet.update(state);

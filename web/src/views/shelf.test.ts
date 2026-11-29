@@ -47,10 +47,13 @@ interface Rig {
   rerender: () => void;
 }
 
-function setup(docs: Doc[], options: { bookmarks?: string[] } = {}): Rig {
+function setup(docs: Doc[], options: { bookmarks?: string[]; folders?: string[] } = {}): Rig {
   const store = createStore({ ...createInitialState(DEFAULT_SETTINGS), docs });
   if (options.bookmarks !== undefined) {
     store.dispatch({ type: 'bookmarks/loaded', bookmarks: options.bookmarks });
+  }
+  if (options.folders !== undefined) {
+    store.dispatch({ type: 'folders/loaded', folders: options.folders });
   }
   const menus: MenuSpec[] = [];
   const opened: string[] = [];
@@ -350,5 +353,18 @@ describe('书架 · 筛选 / 标签 / 文件夹（阶段 E1）', () => {
     expect(rig.tagsOpened).toEqual([['a']]);
     rig.root.querySelector<HTMLElement>('[data-testid="shelf-select-folder"]')?.click();
     expect(rig.foldersOpened).toEqual([['a']]);
+  });
+
+  it('主页筛选条「+ 文件夹」与更多菜单「管理文件夹」都能直接打开文件夹面板，且显示持久空文件夹', () => {
+    const rig = setup([makeDoc('a')], { folders: ['新建空夹'] });
+    const folderChip = rig.root.querySelector('[data-testid="shelf-filter-folder-0"]');
+    expect(folderChip?.textContent).toContain('新建空夹 0');
+
+    rig.root.querySelector<HTMLButtonElement>('[data-testid="shelf-add-folder"]')?.click();
+    expect(rig.foldersOpened).toEqual([[]]);
+
+    rig.root.querySelector<HTMLButtonElement>('[data-testid="shelf-more"]')?.click();
+    (rig.menus[0] as MenuSpec).items.find((i) => i.id === 'shelf-menu-folders')?.onSelect();
+    expect(rig.foldersOpened).toEqual([[], []]);
   });
 });

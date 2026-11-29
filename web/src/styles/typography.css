@@ -166,6 +166,7 @@
 
 .article .code-wrap pre code {
   padding: 0;
+  border: 0;
   background: none;
 }
 
@@ -418,4 +419,19 @@
 
 .article li[data-task-checked='1'] .task-text::after {
   transform: scaleX(1);
+}
+
+/* ── 离线 LaTeX 数学公式（KaTeX）────────────────────────────── */
+
+.article .md-math--block {
+  margin: 0 0 var(--para-gap);
+  padding: var(--sp-2) 0;
+  overflow-x: auto;
+  text-align: center;
+  -webkit-overflow-scrolling: touch;
+}
+
+.article .katex {
+  font-size: 1.04em;
+  color: inherit;
 }

@@ -4,9 +4,9 @@ import { resolveTheme, suggestMaterial, THEME_SCHEME, visualAttrs } from './them
 const base = { theme: 'system', accent: 'theme', material: 'glass', glassLevel: 2, motion: 'full' } as const;
 
 describe('主题解析', () => {
-  it('跟随系统：明→米纸，暗→暖黑', () => {
-    expect(resolveTheme('system', false)).toBe('warm-paper');
-    expect(resolveTheme('system', true)).toBe('warm-night');
+  it('跟随系统：明→清瓷，暗→星海', () => {
+    expect(resolveTheme('system', false)).toBe('porcelain');
+    expect(resolveTheme('system', true)).toBe('twilight');
   });
   it('固定主题不受系统明暗影响', () => {
     expect(resolveTheme('forest', false)).toBe('forest');
@@ -22,7 +22,7 @@ describe('主题解析', () => {
     expect(visualAttrs({ ...base, glassLevel: 9 }, false)['data-glass']).toBe('3');
   });
   it('每个主题都有明暗归属', () => {
-    expect(Object.keys(THEME_SCHEME)).toHaveLength(7);
+    expect(Object.keys(THEME_SCHEME)).toHaveLength(10);
   });
 });
 

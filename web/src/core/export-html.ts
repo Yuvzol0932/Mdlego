@@ -73,6 +73,7 @@ export function buildExportHtml(input: ExportHtmlInput): string {
   table { border-collapse: collapse; width: 100%; font-size: 0.92em; }
   th, td { border: 1px solid ${rule}; padding: 6px 10px; text-align: left; }
   .table-box__bar, .code-copy { display: none; }
+  .md-math--block { margin: 1em 0; padding: 8px 0; overflow-x: auto; text-align: center; }
   hr { border: 0; border-top: 1px solid ${rule}; margin: 2em 0; }
   .export-meta {
     margin-top: 48px; padding-top: 12px; border-top: 1px solid ${rule};

@@ -21,12 +21,14 @@ export interface SheetView {
   update(state: State): void;
 }
 
-/** 面板里的主题选项：只放最常用的四个，其余在设置页。 */
+/** 面板里的主题选项：精选最常用的六项，其余在设置页。 */
 const SHEET_THEMES: ReadonlyArray<{ value: ThemeChoice; label: string; testId: string }> = [
   { value: 'system', label: '跟随系统', testId: 'typeset-theme-system' },
+  { value: 'porcelain', label: '清瓷', testId: 'typeset-theme-porcelain' },
+  { value: 'celadon', label: '天青', testId: 'typeset-theme-celadon' },
+  { value: 'twilight', label: '星海', testId: 'typeset-theme-twilight' },
   { value: 'warm-night', label: '暖黑', testId: 'typeset-theme-warm-night' },
   { value: 'warm-paper', label: '米纸', testId: 'typeset-theme-warm-paper' },
-  { value: 'forest', label: '墨绿', testId: 'typeset-theme-forest' },
 ];
 
 function sliderRow(o: {
@@ -196,6 +198,33 @@ export function sheetLayer(
     const panelTop = panel.offsetTop;
     close.style.top = `${Math.max(8, panelTop - 44)}px`;
   };
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const syncIme = (): void => {
+    if (vv === null || vv === undefined) return;
+    if (!layer.isConnected && layer.parentElement === null) return;
+    const imeBottom = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+    layer.style.setProperty('--ime-bottom', `${imeBottom}px`);
+    place();
+  };
+  if (vv !== null && vv !== undefined) {
+    vv.addEventListener('resize', syncIme);
+    vv.addEventListener('scroll', syncIme);
+    const parentObserver = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          if (!layer.isConnected) {
+            vv.removeEventListener('resize', syncIme);
+            vv.removeEventListener('scroll', syncIme);
+            parentObserver?.disconnect();
+          }
+        })
+      : null;
+    requestAnimationFrame(() => {
+      if (layer.parentNode !== null) {
+        parentObserver?.observe(layer.parentNode, { childList: true });
+      }
+      syncIme();
+    });
+  }
   place();
   requestAnimationFrame(() => {
     place();

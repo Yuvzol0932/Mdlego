@@ -75,6 +75,36 @@ describe('decodeText — 编码探测', () => {
     expect(r.text).toBe('');
     expect(r.encoding).toBe('utf-8');
   });
+
+  it('UTF-16 LE BOM 中文不会变乱码', () => {
+    const str = '# 中文笔记\n痛点 → 做法';
+    const bytes = new Uint8Array(2 + str.length * 2);
+    bytes[0] = 0xff;
+    bytes[1] = 0xfe;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      bytes[2 + i * 2] = code & 0xff;
+      bytes[2 + i * 2 + 1] = code >> 8;
+    }
+    const r = decodeText(bytes);
+    expect(r.text).toBe(str);
+    expect(r.text).not.toContain('\uFFFD');
+  });
+
+  it('UTF-16 BE BOM 中文不会变乱码', () => {
+    const str = '# 笔记标题';
+    const bytes = new Uint8Array(2 + str.length * 2);
+    bytes[0] = 0xfe;
+    bytes[1] = 0xff;
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      bytes[2 + i * 2] = code >> 8;
+      bytes[2 + i * 2 + 1] = code & 0xff;
+    }
+    const r = decodeText(bytes);
+    expect(r.text).toBe(str);
+    expect(r.text).not.toContain('\uFFFD');
+  });
 });
 
 describe('encodeText — 回写对称', () => {

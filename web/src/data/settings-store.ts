@@ -55,7 +55,7 @@ interface StoredEnvelope {
   readonly settings: unknown;
 }
 
-const THEMES: readonly string[] = ['warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
+const THEMES: readonly string[] = ['porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
 const ACCENT_SET: readonly string[] = ['amber', 'rust', 'jade', 'sky', 'rose', 'violet', 'olive', 'slate'];
 
 /** 校验主题名。v1 存的是 magazine/night/paper，仍然合法，原样保留（旧数据可读）。 */

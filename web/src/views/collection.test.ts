@@ -27,16 +27,19 @@ function makeDoc(id: string, patch: Partial<Doc> = {}): Doc {
   };
 }
 
-function setup(spec: CollectionSpec, docs: Doc[]) {
+function setup(spec: CollectionSpec, docs: Doc[], folders: readonly string[] = []) {
   const state = {
     ...createInitialState(DEFAULT_SETTINGS),
     docs,
+    folders,
   } as State;
   const calls: Array<[string, string | null]> = [];
   const sheet = createCollectionSheet(spec, state, {
     addTag: (tag) => calls.push(['add', tag]),
     removeTag: (tag) => calls.push(['remove', tag]),
     setFolder: (folder) => calls.push(['folder', folder]),
+    createFolder: (folder) => calls.push(['createFolder', folder]),
+    deleteFolder: (folder) => calls.push(['deleteFolder', folder]),
     close: () => calls.push(['close', null]),
   });
   document.body.append(sheet.el);
@@ -110,5 +113,30 @@ describe('文件夹面板', () => {
     const { sheet } = setup({ kind: 'tags', docIds: ['a'] }, [makeDoc('a')]);
     const clear = sheet.el.querySelector<HTMLButtonElement>('[data-testid="collection-folder-clear"]') as HTMLButtonElement;
     expect(clear.hidden).toBe(true);
+  });
+
+  it('主页管理模式（docIds 为空）：可新建与删除文件夹、隐藏移出按钮、maxlength=40 且忽略 IME 组合回车', () => {
+    const { sheet, calls } = setup({ kind: 'folder', docIds: [] }, [makeDoc('a', { folder: '课程' })], ['空夹']);
+    const clear = sheet.el.querySelector<HTMLButtonElement>('[data-testid="collection-folder-clear"]') as HTMLButtonElement;
+    expect(clear.hidden).toBe(true);
+    expect(sheet.el.querySelector('[data-testid="collection-count"]')?.textContent).toBe('共 2 个文件夹');
+
+    const input = sheet.el.querySelector<HTMLInputElement>('[data-testid="collection-input"]') as HTMLInputElement;
+    expect(input.getAttribute('maxlength')).toBe('40');
+
+    input.value = '新文件夹';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // IME 组合期间按 Enter 不提前提交
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    expect(calls).toEqual([]);
+
+    // 确认后按 Enter 提交
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: false, bubbles: true }));
+    expect(calls).toEqual([['createFolder', '新文件夹']]);
+
+    // 点删除按钮触发 deleteFolder
+    const delBtn = sheet.el.querySelector<HTMLButtonElement>('[data-testid="collection-folder-delete"][data-folder="空夹"]');
+    delBtn?.click();
+    expect(calls.at(-1)).toEqual(['deleteFolder', '空夹']);
   });
 });

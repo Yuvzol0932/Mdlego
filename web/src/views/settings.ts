@@ -72,7 +72,17 @@ export function renderSettings(state: State, deps: ViewDeps): HTMLElement {
 
   // ── 外观 ─────────────────────────────────────
   const themes = el('div', { class: 'settings-themes', 'data-testid': 'theme' });
-  const themeChoices: ThemeChoice[] = ['system', 'warm-night', 'warm-paper', 'forest', 'slate', 'paper'];
+  const themeChoices: ThemeChoice[] = [
+    'system',
+    'porcelain',
+    'celadon',
+    'twilight',
+    'warm-paper',
+    'warm-night',
+    'forest',
+    'slate',
+    'paper',
+  ];
   for (const t of themeChoices) {
     themes.append(
       themeChoice({
@@ -120,7 +130,7 @@ export function renderSettings(state: State, deps: ViewDeps): HTMLElement {
   const appearance = section(
     '外观',
     'palette',
-    settingRow({ icon: 'sun', label: '主题', desc: '暖黑 / 米纸 / 墨绿 / 冷灰 / 纸面，或跟随系统', control: themes }),
+    settingRow({ icon: 'sun', label: '主题', desc: '清瓷 / 天青 / 星海 / 米纸 / 暖黑 / 墨绿 / 冷灰 / 纸面，或跟随系统', control: themes }),
     settingRow({
       icon: 'sparkle',
       label: '强调色',

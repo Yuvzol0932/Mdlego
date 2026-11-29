@@ -255,6 +255,9 @@ export interface TaskState {
 
 /** 主题名。magazine 为默认；night 是同一排版骨架的深色版；paper 为备选极简风。 */
 export type ThemeName =
+  | 'porcelain'
+  | 'celadon'
+  | 'twilight'
   | 'warm-night'
   | 'warm-paper'
   | 'forest'
@@ -354,6 +357,8 @@ export interface State {
   readonly stats: StatsSnapshot | null;
   /** 收藏（书签）的文档 id 列表。存 IndexedDB meta 表，跨启动保留。 */
   readonly bookmarks: readonly string[];
+  /** 已创建的文件夹列表（含空文件夹）。存 IndexedDB meta 表，跨启动保留。 */
+  readonly folders: readonly string[];
   /** 当前打开的面板。 */
   readonly overlay: OverlayKind;
   /** 页面栈 + 浮层栈（见 core/nav.ts）。 */
@@ -468,6 +473,9 @@ export type StateAction =
   | { readonly type: 'stats/loaded'; readonly stats: StatsSnapshot | null }
   | { readonly type: 'bookmarks/loaded'; readonly bookmarks: readonly string[] }
   | { readonly type: 'bookmark/toggled'; readonly docId: string }
+  | { readonly type: 'folders/loaded'; readonly folders: readonly string[] }
+  | { readonly type: 'folder/created'; readonly folder: string }
+  | { readonly type: 'folder/deleted'; readonly folder: string }
   | { readonly type: 'overlay/opened'; readonly overlay: OverlayKind }
   | { readonly type: 'nav/tab'; readonly tab: Tab }
   | { readonly type: 'nav/push'; readonly page: Page }

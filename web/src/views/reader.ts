@@ -11,6 +11,7 @@
  */
 
 import type { RenderResult, State, TaskState } from '../core/types';
+import { SYSTEM_DARK, SYSTEM_LIGHT } from '../core/theme';
 import { el, icon, type PageView, type ViewDeps } from './app';
 import { applyMarkHighlights, clearMarkHighlights } from './marks-render';
 import {
@@ -264,7 +265,9 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
     invalidateDocHeight();
     const state = deps.getState();
     applyTaskStates(article, tasksFor(state));
-    if (state.render !== null) applyMarkHighlights(article, state.render.blockTexts, state.marks);
+    if (state.render !== null && state.marks.length > 0) {
+      applyMarkHighlights(article, state.render.blockTexts, state.marks);
+    }
     paintProgress();
   }
 
@@ -638,7 +641,10 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
   let remainderTimer: number | null = null;
 
   function armRemainder(): void {
-    if (isArticleComplete()) return;
+    if (isArticleComplete()) {
+      settleIfComplete();
+      return;
+    }
     remainderArmed = true;
     if (remainderTimer !== null) window.clearTimeout(remainderTimer);
     // 兜底：不是从书架遮罩转场进来的（例如编辑保存后重建）没有 transition-end 事件
@@ -970,7 +976,7 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
   // ── 主题切换 / 下一章 ──
   function toggleTheme(): void {
     const scheme = document.documentElement.getAttribute('data-scheme');
-    deps.dispatch({ type: 'settings/changed', patch: { theme: scheme === 'dark' ? 'warm-paper' : 'warm-night' } });
+    deps.dispatch({ type: 'settings/changed', patch: { theme: scheme === 'dark' ? SYSTEM_LIGHT : SYSTEM_DARK } });
   }
 
   function goNextChapter(): void {

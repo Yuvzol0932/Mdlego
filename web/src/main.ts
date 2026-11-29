@@ -9,10 +9,11 @@
  * 业务逻辑一律不写在这里。
  */
 
+import 'katex/dist/katex.min.css';
 import { App } from '@capacitor/app';
 
 import { APP_VERSION, BUILD_ID } from './core/build-info';
-import { addTagToDocs, removeTagFromDocs, setFolderForDocs } from './core/library';
+import { addTagToDocs, normalizeFolder, normalizeFolders, removeTagFromDocs, setFolderForDocs } from './core/library';
 import { buildBackup, parseBackup, type BackupData } from './core/backup';
 import { decideSave, normalizeEditedText, titleFromText, updatedFingerprint, type OriginalSnapshot } from './core/editor';
 import { buildExportHtml } from './core/export-html';
@@ -239,6 +240,15 @@ async function bootstrap(): Promise<void> {
     console.warn('收藏列表载入失败，按空列表继续', error);
   }
 
+  // 文件夹列表存 meta 表（含 0 篇文档的空文件夹）；坏数据按空列表继续。
+  let folders: readonly string[] = [];
+  try {
+    const rawFolders = await getMeta('folders');
+    folders = normalizeFolders(rawFolders);
+  } catch (error) {
+    console.warn('文件夹列表载入失败，按空列表继续', error);
+  }
+
   // 阅读会话（统计页数据源）。读失败按「没有记录」继续：统计页显示空状态，不伪造数字。
   let sessions: ReadingSession[] = [];
   try {
@@ -256,6 +266,7 @@ async function bootstrap(): Promise<void> {
     },
   );
   if (bookmarks.length > 0) store.dispatch({ type: 'bookmarks/loaded', bookmarks });
+  if (folders.length > 0) store.dispatch({ type: 'folders/loaded', folders });
 
   // 生词本 / 查词历史（meta 里两个 JSON 数组；脏数据由 core/vocabulary 归一化）
   void loadVocabulary()
@@ -1297,9 +1308,41 @@ async function bootstrap(): Promise<void> {
   }
 
   function openFolderEditor(docIds: readonly string[]): void {
-    if (docIds.length === 0) return;
     currentCollection = { kind: 'folder', docIds };
     store.dispatch({ type: 'layer/opened', layer: 'collection' });
+  }
+
+  function saveFolders(nextFolders: readonly string[]): void {
+    void setMeta('folders', [...nextFolders]).catch((error: unknown) => {
+      console.warn('文件夹保存失败', error);
+      toast('文件夹保存失败，请重试');
+    });
+  }
+
+  function createFolder(rawName: string): void {
+    const folder = normalizeFolder(rawName);
+    if (folder === null) return;
+    const existed = store.getState().folders.includes(folder);
+    store.dispatch({ type: 'folder/created', folder });
+    saveFolders(store.getState().folders);
+    toast(existed ? `文件夹「${folder}」已存在` : `已创建文件夹「${folder}」`);
+  }
+
+  function deleteFolder(rawName: string): void {
+    const folder = normalizeFolder(rawName);
+    if (folder === null) return;
+    const affected = store.getState().docs.filter((d) => d.folder === folder);
+    store.dispatch({ type: 'folder/deleted', folder });
+    saveFolders(store.getState().folders);
+    for (const doc of affected) {
+      const updated = store.getState().docs.find((d) => d.id === doc.id);
+      if (updated !== undefined) {
+        void saveDoc(updated).catch((error: unknown) => {
+          console.warn('清理文档文件夹失败', error);
+        });
+      }
+    }
+    toast(`已删除文件夹「${folder}」`);
   }
 
   /** 标签/文件夹面板的三个写操作（面板每次点击就调用，立即生效）。 */
@@ -1312,7 +1355,13 @@ async function bootstrap(): Promise<void> {
   }
 
   function setFolderForSelected(docIds: readonly string[], folder: string | null): void {
-    persistChangedDocs(setFolderForDocs(store.getState().docs, docIds, folder));
+    const normalized = normalizeFolder(folder);
+    if (normalized !== null) {
+      store.dispatch({ type: 'folder/created', folder: normalized });
+      saveFolders(store.getState().folders);
+    }
+    persistChangedDocs(setFolderForDocs(store.getState().docs, docIds, normalized));
+    toast(normalized === null ? '已移出文件夹' : `已移入文件夹「${normalized}」`);
   }
 
   /** 屏幕常亮：设置开启且正在阅读（前台）时持有 Wake Lock，其余情况释放。 */
@@ -2285,6 +2334,8 @@ async function bootstrap(): Promise<void> {
     addTag: addTagToSelected,
     removeTag: removeTagFromSelected,
     setFolder: setFolderForSelected,
+    createFolder,
+    deleteFolder,
     noteDraft: () => currentNote,
     noteSave: saveNote,
     noteCancel: cancelNote,

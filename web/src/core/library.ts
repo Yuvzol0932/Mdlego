@@ -68,6 +68,20 @@ export function normalizeFolder(raw: unknown): string | null {
   return trimmed.length === 0 ? null : trimmed.slice(0, FOLDER_MAX_LEN);
 }
 
+/** 归一化文件夹列表：逐项归一化 → 去重（保留首次出现）。 */
+export function normalizeFolders(raw: unknown): readonly string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const folder = normalizeFolder(item);
+    if (folder === null || seen.has(folder)) continue;
+    seen.add(folder);
+    out.push(folder);
+  }
+  return out;
+}
+
 /** 把文档上的标签/文件夹字段规整成合法值（读库后套用）。 */
 export function normalizeLibraryDoc(doc: Doc): Doc {
   const tags = normalizeTags(doc.tags);
@@ -97,9 +111,16 @@ export interface LibraryFacets {
  * 统计筛选维度：标签/文件夹按使用次数降序、同次数按名称升序（稳定，便于测试与截图对比）。
  * 收藏数来自独立存储的 bookmarks，可能包含已被删除的文档 id —— 只统计仍存在的文档。
  */
-export function collectFacets(docs: readonly Doc[], bookmarks: readonly string[]): LibraryFacets {
+export function collectFacets(
+  docs: readonly Doc[],
+  bookmarks: readonly string[],
+  extraFolders: readonly string[] = [],
+): LibraryFacets {
   const tagCounts = new Map<string, number>();
   const folderCounts = new Map<string, number>();
+  for (const folder of normalizeFolders(extraFolders)) {
+    folderCounts.set(folder, 0);
+  }
   const liveIds = new Set(docs.map((d) => d.id));
   for (const doc of docs) {
     for (const tag of tagsOf(doc)) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);

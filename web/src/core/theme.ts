@@ -7,6 +7,9 @@ import type { AccentName, MaterialName, ThemeChoice, ThemeName } from './types';
 
 /** 主题 → 明暗。CSS 的强调色预设按明暗分档，所以必须有这张表。 */
 export const THEME_SCHEME: Readonly<Record<ThemeName, 'light' | 'dark'>> = {
+  porcelain: 'light',
+  celadon: 'light',
+  twilight: 'dark',
   'warm-night': 'dark',
   'warm-paper': 'light',
   forest: 'dark',
@@ -17,10 +20,13 @@ export const THEME_SCHEME: Readonly<Record<ThemeName, 'light' | 'dark'>> = {
 };
 
 /** 跟随系统时落到哪两套主力主题。 */
-export const SYSTEM_LIGHT: ThemeName = 'warm-paper';
-export const SYSTEM_DARK: ThemeName = 'warm-night';
+export const SYSTEM_LIGHT: ThemeName = 'porcelain';
+export const SYSTEM_DARK: ThemeName = 'twilight';
 
 export const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
+  porcelain: '日间·清瓷',
+  celadon: '日间·天青',
+  twilight: '夜间·星海',
   'warm-night': '夜间·暖黑',
   'warm-paper': '日间·米纸',
   forest: '墨绿',

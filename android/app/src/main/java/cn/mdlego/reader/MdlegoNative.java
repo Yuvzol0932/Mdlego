@@ -125,11 +125,13 @@ public class MdlegoNative extends Plugin {
             Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets safeHorizontal = compat.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = compat.getInsets(WindowInsetsCompat.Type.ime());
             float density = v.getResources().getDisplayMetrics().density;
             int topDp = Math.round(bars.top / density);
             int bottomDp = Math.round(bars.bottom / density);
             int leftDp = Math.round(safeHorizontal.left / density);
             int rightDp = Math.round(safeHorizontal.right / density);
+            int imeDp = Math.max(0, Math.round(ime.bottom / density));
             // 固定字符串，只拼入数值，不执行任何外部输入
             String js = "document.documentElement.style.setProperty('--android-safe-top','"
                     + topDp + "px');"
@@ -138,7 +140,9 @@ public class MdlegoNative extends Plugin {
                     + "document.documentElement.style.setProperty('--android-safe-left','"
                     + leftDp + "px');"
                     + "document.documentElement.style.setProperty('--android-safe-right','"
-                    + rightDp + "px');";
+                    + rightDp + "px');"
+                    + "document.documentElement.style.setProperty('--android-ime-bottom','"
+                    + imeDp + "px');";
             getBridge().eval(js, null);
             return insets;
         });

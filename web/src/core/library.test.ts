@@ -18,6 +18,7 @@ import {
   folderOf,
   isFiltering,
   normalizeFolder,
+  normalizeFolders,
   normalizeLibraryDoc,
   normalizeTag,
   normalizeTags,
@@ -111,6 +112,16 @@ describe('筛选维度统计', () => {
   it('收藏计数只算仍存在的文档（书签可能残留已删除 id）', () => {
     const facets = collectFacets(docs, ['a', 'deleted-id', 'c']);
     expect(facets.favorites).toBe(2);
+  });
+
+  it('normalizeFolders 去重并保留 0 篇文档的持久文件夹', () => {
+    expect(normalizeFolders(['  备考 ', '备考', '', 123, '项目'])).toEqual(['备考', '项目']);
+    const facets = collectFacets(docs, [], ['空文件夹', '课程']);
+    expect(facets.folders).toEqual([
+      { value: '课程', count: 2 },
+      { value: '项目', count: 1 },
+      { value: '空文件夹', count: 0 },
+    ]);
   });
 });
 

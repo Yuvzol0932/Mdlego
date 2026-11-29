@@ -15,6 +15,64 @@
   }
 }
 
+/* ── 清新纸面与星海夜间主题（取代默认暖黄）─────────────── */
+
+/* 日间·清瓷：冷白建筑纸面 + 群青强调 */
+[data-theme='porcelain'] {
+  --paper: #f3f5f8;
+  --paper-raised: #fbfcfe;
+  --ink: #161c26;
+  --ink-soft: #3d4859;
+  --ink-faint: #596578;
+  --rule: #dce2ec;
+  --accent: #2756a8;
+  --on-accent: #f7faff;
+
+  --mark-yellow: #f6e7a1;
+  --mark-green: #cce8d6;
+  --mark-blue: #c8def8;
+  --mark-pink: #f4d2dc;
+}
+
+/* 日间·天青：宋瓷青釉雾感底 + 松石墨绿强调 */
+[data-theme='celadon'] {
+  --paper: #ebf1ee;
+  --paper-raised: #f5f9f7;
+  --ink: #16241f;
+  --ink-soft: #374c44;
+  --ink-faint: #4d645b;
+  --rule: #cfddd6;
+  --accent: #1d6b57;
+  --on-accent: #f3fbf8;
+
+  --mark-yellow: #f1e39c;
+  --mark-green: #bce2c8;
+  --mark-blue: #bfdcf0;
+  --mark-pink: #efced6;
+}
+
+/* 夜间·星海：深靛蓝夜幕 + 冰川蓝强调 */
+[data-theme='twilight'] {
+  --eyecare-tint: rgb(255 170 80 / 8%);
+  --paper: #101622;
+  --paper-raised: #182133;
+  --ink: #e8eef8;
+  --ink-soft: #b3c0d4;
+  --ink-faint: #8f9fb8;
+  --rule: #28354d;
+  --accent: #7cb3f5;
+  --on-accent: #0c1729;
+
+  --mark-yellow: #49411b;
+  --mark-green: #1e4031;
+  --mark-blue: #1d395c;
+  --mark-pink: #4a2436;
+
+  --shadow-raised: 0 2px 10px rgb(0 0 0 / 40%);
+  --shadow-float: 0 6px 24px rgb(0 0 0 / 55%);
+  --shadow-glass: 0 8px 32px rgb(0 0 0 / 55%);
+}
+
 /* 夜间·暖黑（参考图左机）—— 取色见 docs/DECISION-phase-C.md §1 */
 [data-theme='warm-night'] {
   --eyecare-tint: rgb(255 170 80 / 8%);

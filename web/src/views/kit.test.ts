@@ -51,7 +51,7 @@ describe('组件展示页', () => {
     const { store, deps } = rig();
     const kit = renderKit(store.getState(), deps);
     document.body.append(kit);
-    for (const t of ['system', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper']) {
+    for (const t of ['system', 'porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper']) {
       expect(kit.querySelector(`[data-testid="kit-theme-${t}"]`)).not.toBeNull();
     }
     for (const a of ACCENTS) expect(kit.querySelector(`[data-testid="accent-${a}"]`)).not.toBeNull();
@@ -77,10 +77,10 @@ describe('组件展示页', () => {
 });
 
 describe('设置页外观区', () => {
-  it('展示精简后的 6 套高区分度主题，并保留材质与玻璃强度控件', () => {
+  it('展示 9 套主题选项（含清瓷/天青/星海），并保留材质与玻璃强度控件', () => {
     const { store, deps } = rig();
     const page = renderSettings(store.getState(), deps);
-    for (const id of ['theme-system', 'theme-warm-night', 'theme-warm-paper', 'theme-forest', 'theme-slate', 'theme-paper', 'material-glass', 'glass-level']) {
+    for (const id of ['theme-system', 'theme-porcelain', 'theme-celadon', 'theme-twilight', 'theme-warm-night', 'theme-warm-paper', 'theme-forest', 'theme-slate', 'theme-paper', 'material-glass', 'glass-level']) {
       expect(page.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
     }
     expect(page.querySelector('[data-testid="theme-night"]')).toBeNull();

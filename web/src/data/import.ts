@@ -43,16 +43,32 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
 /**
  * 探测文本编码并解码。
  *
- * 顺序：UTF-8 BOM → 严格 UTF-8 → GBK → unknown（用 UTF-8 宽松解码，但明确标记）。
+ * 顺序：UTF-8 BOM → UTF-16 LE/BE BOM → 严格 UTF-8 → GB18030/GBK → unknown。
  * TextDecoder 的 fatal 模式是关键：不用它会把非法字节静默替换成 U+FFFD，
  * 我们就永远发现不了这其实是 GBK。
  */
 export function decodeText(bytes: Uint8Array): { text: string; encoding: TextEncoding } {
-  // BOM
+  // UTF-8 BOM
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
     return {
       text: new TextDecoder('utf-8').decode(bytes.subarray(3)),
       encoding: 'utf-8-bom',
+    };
+  }
+
+  // UTF-16 LE BOM（常见于 Windows 记事本旧版 / 部分导出工具；内存里已是 Unicode，按 utf-8 标记以便安全编辑/回写）
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return {
+      text: new TextDecoder('utf-16le').decode(bytes.subarray(2)),
+      encoding: 'utf-8',
+    };
+  }
+
+  // UTF-16 BE BOM
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return {
+      text: new TextDecoder('utf-16be').decode(bytes.subarray(2)),
+      encoding: 'utf-8',
     };
   }
 
@@ -61,22 +77,25 @@ export function decodeText(bytes: Uint8Array): { text: string; encoding: TextEnc
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     return { text, encoding: 'utf-8' };
   } catch {
-    // 落到 GBK
+    // 落到 GB18030 / GBK
   }
 
-  // GBK（TextDecoder 的 'gbk' 在 Chromium / Android WebView 均可用）
-  try {
-    const text = new TextDecoder('gbk').decode(bytes);
-    // 若解出大量替换字符，说明连 GBK 也不对
-    const replacementRatio = (text.match(/\uFFFD/g) ?? []).length / Math.max(1, text.length);
-    if (replacementRatio < 0.01) return { text, encoding: 'gbk' };
-    return { text, encoding: 'unknown' };
-  } catch {
-    return {
-      text: new TextDecoder('utf-8').decode(bytes),
-      encoding: 'unknown',
-    };
+  // GB18030（GBK 的严格超集）→ 回退 GBK
+  for (const charset of ['gb18030', 'gbk'] as const) {
+    try {
+      const text = new TextDecoder(charset).decode(bytes);
+      const replacementRatio = (text.match(/\uFFFD/g) ?? []).length / Math.max(1, text.length);
+      if (replacementRatio < 0.01) return { text, encoding: 'gbk' };
+      return { text, encoding: 'unknown' };
+    } catch {
+      // 尝试下一个编码
+    }
   }
+
+  return {
+    text: new TextDecoder('utf-8').decode(bytes),
+    encoding: 'unknown',
+  };
 }
 
 /** 按编码把文本重新编码回字节（回写原文件时用）。 */

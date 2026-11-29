@@ -1,9 +1,121 @@
 import MarkdownItDefault from 'markdown-it';
-import type { MarkdownIt, Token } from 'markdown-it';
+import type { MarkdownIt } from 'markdown-it';
+import katex from 'katex';
 import { makeBid } from './anchors';
 import { escapeHtml, highlightCode } from './highlight';
 import type { ChunkBlockRange, RenderResult, TocEntry } from './types';
 import { collapseWhitespace } from './text';
+
+const LATEX_SYMBOLS: Readonly<Record<string, string>> = {
+  rightarrow: '→',
+  to: '→',
+  longrightarrow: '→',
+  Rightarrow: '⇒',
+  leftarrow: '←',
+  gets: '←',
+  longleftarrow: '←',
+  Leftarrow: '⇐',
+  leftrightarrow: '↔',
+  longleftrightarrow: '↔',
+  Leftrightarrow: '⇔',
+  iff: '⇔',
+  mapsto: '↦',
+  times: '×',
+  div: '÷',
+  pm: '±',
+  mp: '∓',
+  cdot: '·',
+  cdots: '⋯',
+  dots: '…',
+  ldots: '…',
+  approx: '≈',
+  neq: '≠',
+  ne: '≠',
+  le: '≤',
+  leq: '≤',
+  ge: '≥',
+  geq: '≥',
+  equiv: '≡',
+  sim: '∼',
+  propto: '∝',
+  infty: '∞',
+  partial: '∂',
+  nabla: '∇',
+  forall: '∀',
+  exists: '∃',
+  in: '∈',
+  notin: '∉',
+  subset: '⊂',
+  subseteq: '⊆',
+  cup: '∪',
+  cap: '∩',
+  emptyset: '∅',
+  sqrt: '√',
+  sum: '∑',
+  prod: '∏',
+  int: '∫',
+  angle: '∠',
+  degree: '°',
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  epsilon: 'ε',
+  zeta: 'ζ',
+  eta: 'η',
+  theta: 'θ',
+  iota: 'ι',
+  kappa: 'κ',
+  lambda: 'λ',
+  mu: 'μ',
+  nu: 'ν',
+  xi: 'ξ',
+  pi: 'π',
+  rho: 'ρ',
+  sigma: 'σ',
+  tau: 'τ',
+  upsilon: 'υ',
+  phi: 'φ',
+  chi: 'χ',
+  psi: 'ψ',
+  omega: 'ω',
+  Gamma: 'Γ',
+  Delta: 'Δ',
+  Theta: 'Θ',
+  Lambda: 'Λ',
+  Xi: 'Ξ',
+  Pi: 'Π',
+  Sigma: 'Σ',
+  Phi: 'Φ',
+  Psi: 'Ψ',
+  Omega: 'Ω',
+};
+
+/** 把常见 LaTeX 公式转成易读纯文本（供目录、搜索片段与标题提取使用）。 */
+export function mathToPlainText(latex: string): string {
+  const replaced = latex
+    .replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}/g, '$1')
+    .replace(/\\(?:left|right)\b/g, '')
+    .replace(/\\([a-zA-Z]+)/g, (_, cmd: string) => LATEX_SYMBOLS[cmd] ?? cmd)
+    .replace(/\\([,%&])/g, '$1')
+    .replace(/\\[,;:!\s]/g, ' ')
+    .replace(/[{}]/g, '');
+  return collapseWhitespace(replaced);
+}
+
+/** 渲染 LaTeX 为纯 HTML（禁用 MathML 隐藏文本，防止污染高亮偏移与复制）。 */
+function renderLatex(latex: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(latex.trim(), {
+      displayMode,
+      throwOnError: false,
+      strict: 'ignore',
+      output: 'html',
+    });
+  } catch {
+    return escapeHtml(latex);
+  }
+}
 
 /**
  * 渲染过程中收集的「块 id → 块纯文本」。
@@ -24,6 +136,8 @@ function plainTextFromInline(inline: TokenLike | null): string {
   const walk = (token: TokenLike): void => {
     if (token.type === 'text' || token.type === 'code_inline') {
       parts.push(token.content);
+    } else if (token.type === 'math_inline') {
+      parts.push(mathToPlainText(token.content));
     } else if (token.type === 'softbreak' || token.type === 'hardbreak') {
       // 软换行在渲染后是一个空格/换行，搜索文本里用空格连接
       parts.push(' ');
@@ -175,6 +289,9 @@ function createParser(): MarkdownIt {
   // 解析器复用会让规则层层叠加，同一块代码被包出两层外壳。
   highlightFences(md);
 
+  // 离线 LaTeX 数学公式（$...$ / \(...\) / $$...$$ / \[...\]）
+  installMathRules(md);
+
   return md;
 }
 
@@ -184,7 +301,7 @@ export const FIRST_SCREEN_BLOCKS = 24;
 export const LAZY_CHUNK_BLOCKS = 64;
 
 /** 自闭合的顶层块（没有 `_close` 配对）。 */
-const SELF_CLOSING_TOP_BLOCKS = new Set(['fence', 'code_block', 'html_block', 'hr']);
+const SELF_CLOSING_TOP_BLOCKS = new Set(['fence', 'code_block', 'html_block', 'hr', 'math_block']);
 
 /** 是否是「顶层新块的开头」（只在块开头切分，保证每片 HTML 结构完整）。 */
 function isTopLevelBlockStart(token: TokenLike): boolean {
@@ -354,15 +471,19 @@ export function renderMarkdown(source: string, options: RenderOptions = {}): Ren
   blockCount += annotateListItemTokens(tokens);
   blockCount += annotateTableCellTokens(tokens);
   blockCount += annotateFenceTokens(tokens);
+  blockCount += annotateMathBlockTokens(tokens);
 
   // 任务清单必须在 bid 标注之后，因为它依赖 list_item_open 上的 data-bid
   renderTaskCheckboxes(md, tokens);
+
+  // 目录必须在 applyH1Eyebrows 之前提取：applyH1Eyebrows 会把章节前缀转成 html_inline 眉标，
+  // plainTextFromInline 会跳过 html_inline，从而丢掉「第 N 章」前缀。
+  const toc = buildToc(tokens);
 
   // 一级标题章节眉标（只改渲染用 children，不动 bid / 目录 / 搜索文本）
   applyH1Eyebrows(md, tokens);
 
   // 表格需要外层包裹才能实现「窄屏横向滚动且不撑破页面」
-  const toc = buildToc(tokens);
   const { groups, ranges } = splitTopLevelChunks(tokens, FIRST_SCREEN_BLOCKS, LAZY_CHUNK_BLOCKS);
   const blockIds = collectBlockIds(tokens);
   const renderGroup = (group: TokenLike[]): string => md.renderer.render(group as never, md.options, {});
@@ -524,6 +645,209 @@ function annotateFenceTokens(tokens: TokenLike[]): number {
   return count;
 }
 
+/** 给块级公式打 bid，保证进度锚定、分片与搜索一致。 */
+function annotateMathBlockTokens(tokens: TokenLike[]): number {
+  const ordinalByText = new Map<string, number>();
+  let count = 0;
+
+  for (const token of tokens) {
+    if (!token || token.type !== 'math_block') continue;
+    const key = token.content.slice(0, 24);
+    const ordinal = ordinalByText.get(key) ?? 0;
+    ordinalByText.set(key, ordinal + 1);
+
+    const bid = makeBid('math', token.content, ordinal);
+    token.attrSet('data-bid', bid);
+    token.attrSet('data-kind', 'math');
+    recordBlockText(bid, mathToPlainText(token.content));
+    count++;
+  }
+
+  return count;
+}
+
+function isEscaped(src: string, index: number): boolean {
+  let backslashes = 0;
+  for (let i = index - 1; i >= 0 && src.charCodeAt(i) === 0x5c; i--) backslashes++;
+  return backslashes % 2 === 1;
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 0x30 && code <= 0x39;
+}
+
+/**
+ * 安装离线 LaTeX 数学公式解析与渲染规则。
+ *
+ * 行内规则挂在 escape 之前：保证 `\(...\)` 不被转义规则吃掉反斜杠，
+ * 同时位于 backticks 之前的文本扫描不会误伤 `` `$...$` ``（遇反引号仍走 backticks）。
+ */
+function installMathRules(md: MarkdownIt): void {
+  md.inline.ruler.before('escape', 'math_inline', (state, silent) => {
+    const start = state.pos;
+    const max = state.posMax;
+    const src = state.src;
+
+    // 1. \(...\)
+    if (src.charCodeAt(start) === 0x5c /* \ */ && src.charCodeAt(start + 1) === 0x28 /* ( */) {
+      let i = start + 2;
+      while (i < max - 1) {
+        const ch = src.charCodeAt(i);
+        if (ch === 0x0a || ch === 0x0d) return false;
+        if (ch === 0x5c && src.charCodeAt(i + 1) === 0x29 /* ) */ && !isEscaped(src, i)) {
+          const content = src.slice(start + 2, i);
+          if (content.trim().length === 0) return false;
+          if (!silent) {
+            const token = state.push('math_inline', '', 0);
+            token.content = content;
+            token.markup = '\\(\\)';
+          }
+          state.pos = i + 2;
+          return true;
+        }
+        i++;
+      }
+      return false;
+    }
+
+    // 2. $...$ 或 $$...$$
+    if (src.charCodeAt(start) !== 0x24 /* $ */) return false;
+    if (src.charCodeAt(start + 1) === 0x24 /* $ */) {
+      let i = start + 2;
+      while (i < max - 1) {
+        const ch = src.charCodeAt(i);
+        if (ch === 0x0a || ch === 0x0d) return false;
+        if (ch === 0x24 && src.charCodeAt(i + 1) === 0x24 && !isEscaped(src, i)) {
+          const content = src.slice(start + 2, i);
+          if (content.trim().length === 0) return false;
+          if (!silent) {
+            const token = state.push('math_inline', '', 0);
+            token.content = content;
+            token.markup = '$$';
+          }
+          state.pos = i + 2;
+          return true;
+        }
+        i++;
+      }
+      return false;
+    }
+
+    if (start + 1 >= max) return false;
+    const afterOpen = src[start + 1] ?? '';
+    if (/\s/.test(afterOpen)) return false;
+
+    for (let i = start + 1; i < max; i++) {
+      const ch = src.charCodeAt(i);
+      if (ch === 0x0a || ch === 0x0d) return false;
+      if (ch === 0x24 && !isEscaped(src, i)) {
+        if (src.charCodeAt(i + 1) === 0x24) return false;
+        const beforeClose = src[i - 1] ?? '';
+        if (/\s/.test(beforeClose)) return false;
+        if (i + 1 < max && isAsciiDigit(src.charCodeAt(i + 1))) return false;
+        const content = src.slice(start + 1, i);
+        if (content.length === 0) return false;
+        if (!silent) {
+          const token = state.push('math_inline', '', 0);
+          token.content = content;
+          token.markup = '$';
+        }
+        state.pos = i + 1;
+        return true;
+      }
+    }
+    return false;
+  });
+
+  md.block.ruler.before(
+    'fence',
+    'math_block',
+    (state, startLine, endLine, silent) => {
+      const startBMark = state.bMarks[startLine] ?? 0;
+      const startTShift = state.tShift[startLine] ?? 0;
+      const startEMark = state.eMarks[startLine] ?? 0;
+      const startSCount = state.sCount[startLine] ?? 0;
+      if (startSCount - state.blkIndent >= 4) return false;
+
+      const pos = startBMark + startTShift;
+      const firstLine = state.src.slice(pos, startEMark);
+      const openDelim = firstLine.startsWith('$$') ? '$$' : firstLine.startsWith('\\[') ? '\\[' : null;
+      if (openDelim === null) return false;
+      const closeDelim = openDelim === '$$' ? '$$' : '\\]';
+
+      const restAfterOpen = firstLine.slice(openDelim.length);
+      const closeIdx = restAfterOpen.indexOf(closeDelim);
+      if (closeIdx >= 0) {
+        const trailing = restAfterOpen.slice(closeIdx + closeDelim.length).trim();
+        if (trailing.length === 0) {
+          const inlineBody = restAfterOpen.slice(0, closeIdx).trim();
+          if (inlineBody.length === 0) return false;
+          if (silent) return true;
+          const token = state.push('math_block', 'div', 0);
+          token.block = true;
+          token.content = inlineBody;
+          token.markup = openDelim;
+          token.map = [startLine, startLine + 1];
+          state.line = startLine + 1;
+          return true;
+        }
+      }
+
+      if (restAfterOpen.trim().length > 0 && closeIdx >= 0) return false;
+
+      let nextLine = startLine;
+      let closed = false;
+      let lastLineContent = '';
+      while (nextLine + 1 < endLine) {
+        nextLine++;
+        const bMark = state.bMarks[nextLine] ?? 0;
+        const tShift = state.tShift[nextLine] ?? 0;
+        const eMark = state.eMarks[nextLine] ?? 0;
+        const line = state.src.slice(bMark + tShift, eMark);
+        const idx = line.lastIndexOf(closeDelim);
+        if (idx >= 0 && line.slice(idx + closeDelim.length).trim().length === 0) {
+          lastLineContent = line.slice(0, idx);
+          closed = true;
+          break;
+        }
+      }
+      if (!closed) return false;
+      if (silent) return true;
+
+      const bodyLines: string[] = [];
+      if (restAfterOpen.trim().length > 0) bodyLines.push(restAfterOpen);
+      for (let ln = startLine + 1; ln < nextLine; ln++) {
+        const bMark = state.bMarks[ln] ?? 0;
+        const eMark = state.eMarks[ln] ?? 0;
+        bodyLines.push(state.src.slice(bMark, eMark));
+      }
+      if (lastLineContent.trim().length > 0) bodyLines.push(lastLineContent);
+
+      const token = state.push('math_block', 'div', 0);
+      token.block = true;
+      token.content = bodyLines.join('\n').trim();
+      token.markup = openDelim;
+      token.map = [startLine, nextLine + 1];
+      state.line = nextLine + 1;
+      return true;
+    },
+    { alt: ['paragraph', 'reference', 'blockquote', 'list'] },
+  );
+
+  md.renderer.rules['math_inline'] = (tokens, idx) => {
+    const token = tokens[idx];
+    if (token === undefined) return '';
+    return `<span class="md-math md-math--inline">${renderLatex(token.content, token.markup === '$$')}</span>`;
+  };
+
+  md.renderer.rules['math_block'] = (tokens, idx, _options, _env, self) => {
+    const token = tokens[idx];
+    if (token === undefined) return '';
+    const attrs = self.renderAttrs(token);
+    return `<div class="md-math md-math--block"${attrs}>${renderLatex(token.content, true)}</div>\n`;
+  };
+}
+
 /**
  * 把 GFM 任务清单语法渲染成真实复选框。
  *
@@ -682,7 +1006,7 @@ function applyH1Eyebrows(md: MarkdownIt, tokens: TokenLike[]): void {
 
     const level = Number.parseInt(token.tag.slice(1), 10);
     const inline = tokens[i + 1];
-    const text = inline && inline.type === 'inline' ? collapseWhitespace(inline.content) : '';
+    const text = inline && inline.type === 'inline' ? plainTextFromInline(inline as TokenLike) : '';
     const bid = token.attrGet('data-bid');
     if (bid === null) continue;
 
@@ -700,6 +1024,18 @@ function applyH1Eyebrows(md: MarkdownIt, tokens: TokenLike[]): void {
  */
 export { escapeHtml };
 
+/** 清理标题中的行内 LaTeX（避免书架卡片标题露出 $\rightarrow$ 原文）。 */
+function cleanTitleText(raw: string): string {
+  const cleaned = raw
+    .replace(/\\\((.+?)\\\)/g, (_, expr: string) => mathToPlainText(expr))
+    .replace(/(^|[^\\])\$([^\s$][^$\n]*?[^\s$]|[^\s$])\$/g, (m, pre: string, expr: string, offset: number, str: string) => {
+      const after = str[offset + m.length] ?? '';
+      if (after >= '0' && after <= '9') return m;
+      return `${pre}${mathToPlainText(expr)}`;
+    });
+  return collapseWhitespace(cleaned);
+}
+
 /**
  * 从 Markdown 源文本推断标题：首个一级标题，否则首个任意级标题，否则 null。
  * 用于导入时生成书架标题。
@@ -712,7 +1048,7 @@ export function extractTitle(source: string): string | null {
     const match = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
     if (!match) continue;
     const level = match[1]?.length ?? 6;
-    const text = collapseWhitespace(match[2] ?? '');
+    const text = cleanTitleText(match[2] ?? '');
     if (text.length === 0) continue;
     if (level === 1) return text;
     if (firstAny === null) firstAny = text;

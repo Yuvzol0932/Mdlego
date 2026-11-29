@@ -11,6 +11,8 @@
  */
 
 import {
+  FOLDER_MAX_LEN,
+  TAG_MAX_LEN,
   collectFacets,
   folderOf,
   normalizeFolder,
@@ -32,6 +34,8 @@ export interface CollectionHandlers {
   addTag: (tag: string) => void;
   removeTag: (tag: string) => void;
   setFolder: (folder: string | null) => void;
+  createFolder?: (folder: string) => void;
+  deleteFolder?: (folder: string) => void;
   close: () => void;
 }
 
@@ -46,44 +50,54 @@ export function createCollectionSheet(
   initial: State,
   handlers: CollectionHandlers,
 ): CollectionSheet {
+  const managingFolders = spec.kind === 'folder' && spec.docIds.length === 0;
+  const titleText = spec.kind === 'tags' ? '标签' : managingFolders ? '管理文件夹' : '文件夹';
+
   const chips = el('div', { class: 'collection-chips', 'data-testid': 'collection-chips' });
   const empty = el('p', { class: 'collection-empty', 'data-testid': 'collection-empty', hidden: '' });
   const input = el('input', {
     class: 'collection-input',
     type: 'text',
-    maxlength: '24',
+    maxlength: String(spec.kind === 'tags' ? TAG_MAX_LEN : FOLDER_MAX_LEN),
     autocomplete: 'off',
     'data-testid': 'collection-input',
     'aria-label': spec.kind === 'tags' ? '新建标签' : '新建文件夹',
     placeholder: spec.kind === 'tags' ? '输入新标签，回车添加' : '输入新文件夹名，回车创建',
   });
   const submit = el('button', {
-    class: 'ui-btn ui-press',
+    class: 'ui-btn ui-btn--primary ui-press collection-submit',
     type: 'button',
     'data-testid': 'collection-submit',
     text: spec.kind === 'tags' ? '添加' : '新建',
   });
   const clearFolder = el('button', {
-    class: 'ui-btn ui-btn--ghost ui-press',
+    class: 'ui-btn ui-btn--ghost ui-press collection-clear',
     type: 'button',
     'data-testid': 'collection-folder-clear',
     text: '移出文件夹',
   });
-  clearFolder.hidden = spec.kind !== 'folder';
+  clearFolder.hidden = spec.kind !== 'folder' || managingFolders;
+
+  const countEl = el('span', { class: 'sheet-panel__hint', 'data-testid': 'collection-count', text: '' });
 
   const panel = el(
     'section',
-    { class: 'sheet-panel glass', 'data-testid': 'collection-sheet', role: 'dialog', 'aria-label': spec.kind === 'tags' ? '标签' : '文件夹' },
+    { class: 'sheet-panel glass', 'data-testid': 'collection-sheet', role: 'dialog', 'aria-label': titleText },
     el('span', { class: 'sheet-panel__handle', 'aria-hidden': 'true' }),
     el(
       'header',
       { class: 'sheet-panel__head' },
-      el('h2', { class: 'sheet-panel__title', text: spec.kind === 'tags' ? '标签' : '文件夹' }),
-      el('span', { class: 'sheet-panel__hint', 'data-testid': 'collection-count', text: '' }),
+      el('h2', { class: 'sheet-panel__title', text: titleText }),
+      countEl,
     ),
     chips,
     empty,
-    el('div', { class: 'collection-form' }, input, submit, clearFolder),
+    el(
+      'div',
+      { class: 'collection-form' },
+      el('div', { class: 'collection-form__row' }, input, submit),
+      clearFolder,
+    ),
   );
 
   /** 提交输入框里的名字（标签/文件夹共用；非法输入直接不提交）。 */
@@ -96,7 +110,8 @@ export function createCollectionSheet(
     } else {
       const folder = normalizeFolder(raw);
       if (folder === null) return;
-      handlers.setFolder(folder);
+      if (managingFolders && handlers.createFolder !== undefined) handlers.createFolder(folder);
+      else handlers.setFolder(folder);
     }
     input.value = '';
     syncSubmit();
@@ -110,7 +125,11 @@ export function createCollectionSheet(
   }
 
   input.addEventListener('input', syncSubmit);
+  input.addEventListener('change', syncSubmit);
+  input.addEventListener('compositionend', syncSubmit);
   input.addEventListener('keydown', (event) => {
+    // 中文输入法选词按回车时不提前提交
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key !== 'Enter') return;
     event.preventDefault();
     submitInput();
@@ -119,7 +138,17 @@ export function createCollectionSheet(
   clearFolder.addEventListener('click', () => handlers.setFolder(null));
   syncSubmit();
 
-  /** 画 chip：标签用三态，文件夹用单选。 */
+  function updateCount(state: State): void {
+    if (managingFolders) {
+      const total = collectFacets(state.docs, state.bookmarks, state.folders).folders.length;
+      countEl.textContent = `共 ${total} 个文件夹`;
+      return;
+    }
+    const count = state.docs.filter((d) => spec.docIds.includes(d.id)).length;
+    countEl.textContent = `已选 ${count} 篇`;
+  }
+
+  /** 画 chip：标签用三态，文件夹支持选择与主页管理模式。 */
   function paintChips(state: State): void {
     const targets = state.docs.filter((d) => spec.docIds.includes(d.id));
     chips.replaceChildren();
@@ -137,16 +166,45 @@ export function createCollectionSheet(
       return;
     }
 
-    const folders: readonly FacetCount[] = collectFacets(state.docs, state.bookmarks).folders;
+    const folders: readonly FacetCount[] = collectFacets(state.docs, state.bookmarks, state.folders).folders;
     if (folders.length === 0) {
       empty.hidden = false;
-      empty.textContent = '还没有文件夹，在下面输入一个名字创建。';
+      empty.textContent = managingFolders
+        ? '还没有文件夹，在下面输入名字即可创建。'
+        : '还没有文件夹，在下面输入一个名字创建。';
+      return;
+    }
+    if (managingFolders) {
+      for (const candidate of folders) chips.append(manageFolderChip(candidate));
       return;
     }
     const current = sharedFolder(targets);
     for (const candidate of folders) {
       chips.append(folderChip(candidate, current));
     }
+  }
+
+  function manageFolderChip(candidate: FacetCount): HTMLElement {
+    const delBtn = el('button', {
+      class: 'collection-chip__del',
+      type: 'button',
+      'data-testid': 'collection-folder-delete',
+      'data-folder': candidate.value,
+      'aria-label': `删除文件夹 ${candidate.value}`,
+      text: '×',
+    });
+    delBtn.addEventListener('click', () => handlers.deleteFolder?.(candidate.value));
+    return el(
+      'div',
+      {
+        class: 'collection-chip collection-chip--manage',
+        'data-testid': 'collection-folder-chip',
+        'data-folder': candidate.value,
+      },
+      icon('shelf'),
+      el('span', { text: `${candidate.value} · ${candidate.count}` }),
+      delBtn,
+    );
   }
 
   /** 选中文档共同的文件夹（不一致返回 undefined，表示「未选中」）。 */
@@ -190,13 +248,12 @@ export function createCollectionSheet(
   }
 
   paintChips(initial);
+  updateCount(initial);
   return {
     el: panel,
     update(state: State) {
       paintChips(state);
-      const count = state.docs.filter((d) => spec.docIds.includes(d.id)).length;
-      const countEl = panel.querySelector<HTMLElement>('[data-testid="collection-count"]');
-      if (countEl !== null) countEl.textContent = `已选 ${count} 篇`;
+      updateCount(state);
     },
   };
 }

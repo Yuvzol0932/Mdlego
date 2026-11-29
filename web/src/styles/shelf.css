@@ -974,6 +974,12 @@
   color: var(--accent);
 }
 
+.shelf-filter--add {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule));
+  color: var(--accent);
+}
+
 /* 筛选空态：说明是筛选结果 + 一键清除 */
 .shelf-filter-empty {
   display: flex;
@@ -982,6 +988,13 @@
   gap: var(--sp-3);
   padding: var(--sp-6) var(--sp-4);
   text-align: center;
+}
+
+.shelf-filter-empty__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
 }
 
 .shelf-filter-empty__hint {

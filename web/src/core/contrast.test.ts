@@ -60,8 +60,8 @@ describe('对比度（正文 ≥ 4.5:1）', () => {
     });
   }
 
-  it('暖黑/米纸的次级灰棕在卡片底上也 ≥ 4.5', () => {
-    for (const t of ['warm-night', 'warm-paper'] as const) {
+  it('清瓷/天青/星海/暖黑/米纸的次级文字在卡片底上也 ≥ 4.5', () => {
+    for (const t of ['porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper'] as const) {
       expect(contrastRatio(themeVar(t, '--ink-faint'), themeVar(t, '--paper-raised'))).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -77,9 +77,11 @@ describe('强调色', () => {
         const on = pick(sel, '--on-accent');
         if (accent === null || on === null) throw new Error(`${sel} 缺色`);
         expect(contrastRatio(on, accent)).toBeGreaterThanOrEqual(4.5);
-        // 该明暗下最有代表性的纸面：深色 → 暖黑，浅色 → 米纸
-        const paper = themeVar(scheme === 'dark' ? 'warm-night' : 'warm-paper', '--paper');
-        expect(contrastRatio(accent, paper)).toBeGreaterThanOrEqual(3);
+        // 核对新默认（清瓷/星海）与经典暖色（米纸/暖黑）下的强调色对比度
+        const papers = scheme === 'dark' ? (['twilight', 'warm-night'] as const) : (['porcelain', 'warm-paper'] as const);
+        for (const t of papers) {
+          expect(contrastRatio(accent, themeVar(t, '--paper'))).toBeGreaterThanOrEqual(3);
+        }
       });
     }
   }

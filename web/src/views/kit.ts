@@ -13,7 +13,7 @@ import {
 } from './components';
 import { ICON_PATHS, type IconName } from './icons';
 
-const THEME_ORDER: readonly ThemeName[] = ['warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
+const THEME_ORDER: readonly ThemeName[] = ['porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
 
 function section(title: string, ...children: Node[]): HTMLElement {
   return el('section', {}, el('h2', { text: title }), ...children);

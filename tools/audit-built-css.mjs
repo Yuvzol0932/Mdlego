@@ -13,7 +13,7 @@
  *
  * 用法：node tools/audit-built-css.mjs
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -54,10 +54,16 @@ if (builtFiles.length === 0) {
 }
 const built = builtFiles.map((f) => readFileSync(join(WWW, 'assets', f), 'utf8')).join('\n');
 
-const countBuilt = (prop) => {
+const katexCssPath = join(ROOT, 'node_modules', 'katex', 'dist', 'katex.min.css');
+const katexCss = existsSync(katexCssPath) ? readFileSync(katexCssPath, 'utf8') : '';
+
+const countInCss = (css, prop) => {
   const re = new RegExp(`(?:^|[;{])\\s*${prop.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}\\s*:`, 'gi');
-  return (built.match(re) ?? []).length;
+  return (css.match(re) ?? []).length;
 };
+
+const countBuilt = (prop) => countInCss(built, prop);
+const countVendor = (prop) => countInCss(katexCss, prop);
 
 console.log(`源码：web/src/styles/*.css（${cssFiles.length} 个文件）`);
 console.log(`产物：www/assets/*.css（${builtFiles.map((f) => basename(f)).join(', ')}）\n`);
@@ -67,14 +73,16 @@ console.log('-'.repeat(64));
 let failed = 0;
 for (const { prop, note } of RISK) {
   const list = srcDecls.filter((d) => d.prop === prop);
-  if (list.length === 0) {
+  const nVendor = countVendor(prop);
+  const expected = list.length + nVendor;
+  if (expected === 0) {
     console.log(`${prop.padEnd(22)}${'0'.padEnd(6)}${String(countBuilt(prop)).padEnd(6)}✓ 源码未使用`);
     continue;
   }
   const nBuilt = countBuilt(prop);
-  const verdict = nBuilt === 0 ? '✗ DROPPED（产物里没有）' : nBuilt !== list.length ? `✗ 数量不一致（${note}）` : `✓ 保留（${list.length} 处）`;
-  if (nBuilt !== list.length) failed += 1;
-  console.log(`${prop.padEnd(22)}${String(list.length).padEnd(6)}${String(nBuilt).padEnd(6)}${verdict}`);
+  const verdict = nBuilt === 0 ? '✗ DROPPED（产物里没有）' : nBuilt !== expected ? `✗ 数量不一致（${note}）` : `✓ 保留（${expected} 处${nVendor > 0 ? `，含 KaTeX ${nVendor} 处` : ''}）`;
+  if (nBuilt !== expected) failed += 1;
+  console.log(`${prop.padEnd(22)}${String(expected).padEnd(6)}${String(nBuilt).padEnd(6)}${verdict}`);
 }
 
 console.log('\n逐条声明：');

@@ -50,7 +50,7 @@ function docsSignature(state: State): string {
         `|${(d.tags ?? []).join(',')}|${d.folder ?? ''}|${JSON.stringify(d.cover ?? null)}`,
     )
     .join('\n')
-    + `\n--fav--${state.bookmarks.join(',')}`;
+    + `\n--fav--${state.bookmarks.join(',')}\n--folders--${state.folders.join(',')}`;
 }
 
 /** 影响横幅的展示签名（自定义图片 / 语录 / 动效档）。 */
@@ -697,6 +697,17 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
       return;
     }
 
+    const facets = collectFacets(state.docs, state.bookmarks, state.folders);
+    const activeFilter = filter;
+    if (activeFilter.kind === 'folder' && !facets.folders.some((f) => f.value === activeFilter.folder)) {
+      filter = { kind: 'all' };
+    } else if (
+      activeFilter.kind === 'tag' &&
+      !facets.tags.some((t) => t.value.toLowerCase() === activeFilter.tag.toLowerCase())
+    ) {
+      filter = { kind: 'all' };
+    }
+
     const sorted = sortedDocs(state, sort);
     const docs = filterDocs(sorted, filter, state.bookmarks);
 
@@ -727,6 +738,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
     const countText = isFiltering(filter)
       ? `筛选出 ${docs.length} 篇 / 共 ${sorted.length} 篇`
       : `共 ${docs.length} 篇`;
+    const strip = filterStrip(state);
     body.append(
       el(
         'section',
@@ -736,7 +748,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
           testId: 'shelf-view-all',
           onClick: () => setViewMode(viewMode === 'grid' ? 'list' : 'grid'),
         }),
-        filterStrip(state) ?? el('span'),
+        ...(strip !== null ? [strip] : []),
         docs.length > 0 ? grid : filteredEmpty(),
         el('p', { class: 'shelf-count', 'data-testid': 'shelf-count', text: countText }),
       ),
@@ -746,13 +758,12 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
   }
 
   /**
-   * 筛选条（阶段 E1）：全部 / 收藏 / 各标签 / 各文件夹。
-   * 没有收藏、没有标签也没有文件夹时不渲染，避免空工具栏占位。
+   * 筛选条（阶段 E1）：全部 / 收藏 / 各标签 / 各文件夹 / ＋文件夹。
    * 点已选中的 chip 回到「全部」（单选 + 可取消）。
    */
   function filterStrip(state: State): HTMLElement | null {
-    const facets = collectFacets(state.docs, state.bookmarks);
-    if (facets.favorites === 0 && facets.tags.length === 0 && facets.folders.length === 0) return null;
+    const facets = collectFacets(state.docs, state.bookmarks, state.folders);
+    if (state.docs.length === 0 && facets.folders.length === 0) return null;
 
     const row = el('div', {
       class: 'shelf-filters',
@@ -777,6 +788,15 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         ),
       );
     });
+    const addFolderBtn = el('button', {
+      class: 'shelf-filter shelf-filter--add ui-press',
+      type: 'button',
+      'data-testid': 'shelf-add-folder',
+      'aria-label': '新建或管理文件夹',
+      text: '+ 文件夹',
+    });
+    addFolderBtn.addEventListener('click', () => deps.openFolderEditor([]));
+    row.append(addFolderBtn);
     return row;
   }
 
@@ -816,11 +836,24 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
       filter = { kind: 'all' };
       paintBody(deps.getState());
     });
+    const actions: HTMLElement[] = [clear];
+    let hintText = '这个筛选下还没有文档。';
+    if (filter.kind === 'folder') {
+      hintText = `文件夹「${filter.folder}」里还没有文档，长按书封可移入。`;
+      const manage = el('button', {
+        class: 'btn btn--accent shelf-empty__action ui-press',
+        type: 'button',
+        'data-testid': 'shelf-filter-manage-folders',
+        text: '管理文件夹',
+      });
+      manage.addEventListener('click', () => deps.openFolderEditor([]));
+      actions.push(manage);
+    }
     return el(
       'div',
       { class: 'shelf-filter-empty', 'data-testid': 'shelf-filter-empty' },
-      el('p', { class: 'shelf-filter-empty__hint', text: '这个筛选下还没有文档。' }),
-      clear,
+      el('p', { class: 'shelf-filter-empty__hint', text: hintText }),
+      el('div', { class: 'shelf-filter-empty__actions' }, ...actions),
     );
   }
 
@@ -890,6 +923,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         { id: 'shelf-sort-imported', label: SORT_LABEL.imported, checked: sort === 'imported', onSelect: () => setSort('imported') },
         { id: 'shelf-view-grid', label: '网格视图', checked: viewMode === 'grid', onSelect: () => setViewMode('grid') },
         { id: 'shelf-view-list', label: '列表视图', checked: viewMode === 'list', onSelect: () => setViewMode('list') },
+        { id: 'shelf-menu-folders', label: '管理文件夹', icon: 'shelf', onSelect: () => deps.openFolderEditor([]) },
         { id: 'shelf-menu-import', label: '导入文档', icon: 'plus', onSelect: () => deps.requestImport() },
         { id: 'shelf-menu-settings', label: '设置', icon: 'settings', onSelect: () => deps.dispatch({ type: 'nav/tab', tab: 'settings' }) },
       ],
