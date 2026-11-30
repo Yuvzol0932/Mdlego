@@ -24,8 +24,8 @@ export interface SheetView {
 /** 面板里的主题选项：精选最常用的六项，其余在设置页。 */
 const SHEET_THEMES: ReadonlyArray<{ value: ThemeChoice; label: string; testId: string }> = [
   { value: 'system', label: '跟随系统', testId: 'typeset-theme-system' },
-  { value: 'porcelain', label: '清瓷', testId: 'typeset-theme-porcelain' },
-  { value: 'celadon', label: '天青', testId: 'typeset-theme-celadon' },
+  { value: 'obsidian', label: '曜石', testId: 'typeset-theme-obsidian' },
+  { value: 'frost', label: '霜雪', testId: 'typeset-theme-frost' },
   { value: 'twilight', label: '星海', testId: 'typeset-theme-twilight' },
   { value: 'warm-night', label: '暖黑', testId: 'typeset-theme-warm-night' },
   { value: 'warm-paper', label: '米纸', testId: 'typeset-theme-warm-paper' },

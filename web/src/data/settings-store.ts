@@ -22,14 +22,16 @@ const STORAGE_KEY = 'mdlego:settings';
  * v2 → v3（阶段 C2）：新增 bannerImage（自定义横幅图 data URL）与 quotes（自定义语录）。
  * v3 → v4（阶段 C5）：新增 keepAwake（阅读时保持屏幕常亮）。
  * v5 → v6（方案 A1）：新增 autoCheckUpdate（启动时每日自动检查更新）。
+ * v6 → v7：新增 uiStyle（极简曜石 / 经典装帧）与 obsidian / frost 主题。
  */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /** 自定义横幅图的上限：localStorage 总配额约 5MB，留足余量给其它键。 */
 const BANNER_MAX_CHARS = 900_000;
 
 /** 默认设置。 */
 export const DEFAULT_SETTINGS: Settings = {
+  uiStyle: 'obsidian',
   theme: 'system',
   accent: 'theme',
   material: 'glass',
@@ -55,7 +57,7 @@ interface StoredEnvelope {
   readonly settings: unknown;
 }
 
-const THEMES: readonly string[] = ['porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
+const THEMES: readonly string[] = ['obsidian', 'frost', 'porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper'];
 const ACCENT_SET: readonly string[] = ['amber', 'rust', 'jade', 'sky', 'rose', 'violet', 'olive', 'slate'];
 
 /** 校验主题名。v1 存的是 magazine/night/paper，仍然合法，原样保留（旧数据可读）。 */
@@ -82,6 +84,7 @@ export function coerceSettings(raw: unknown): Settings {
 
   return {
     // v1 → v2 迁移：旧设置没有新字段，全部落默认值；旧主题名保持不变（用户已选的主题不被改掉）。
+    uiStyle: obj['uiStyle'] === 'classic' ? 'classic' : 'obsidian',
     theme: asTheme(obj['theme']),
     accent:
       obj['accent'] === 'theme' || (typeof obj['accent'] === 'string' && ACCENT_SET.includes(obj['accent']))

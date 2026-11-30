@@ -211,3 +211,14 @@
 :root[data-motion='full'] .tabbar__item[aria-current='page'] .tabbar__icon {
   animation: tab-icon-rise var(--motion-transform-dur) var(--ease-spring) both;
 }
+
+/* ── 极简曜石风格（data-style="obsidian"） ──────── */
+
+:root[data-style='obsidian'] .tabbar {
+  border: var(--hairline-width) solid var(--rule);
+}
+
+:root[data-style='obsidian'] .tabbar__plus {
+  top: -6px;
+  border-radius: var(--r-card);
+}

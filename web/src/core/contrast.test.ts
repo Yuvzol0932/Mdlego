@@ -60,8 +60,8 @@ describe('对比度（正文 ≥ 4.5:1）', () => {
     });
   }
 
-  it('清瓷/天青/星海/暖黑/米纸的次级文字在卡片底上也 ≥ 4.5', () => {
-    for (const t of ['porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper'] as const) {
+  it('曜石/霜雪/清瓷/天青/星海/暖黑/米纸的次级文字在卡片底上也 ≥ 4.5', () => {
+    for (const t of ['obsidian', 'frost', 'porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper'] as const) {
       expect(contrastRatio(themeVar(t, '--ink-faint'), themeVar(t, '--paper-raised'))).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -77,8 +77,8 @@ describe('强调色', () => {
         const on = pick(sel, '--on-accent');
         if (accent === null || on === null) throw new Error(`${sel} 缺色`);
         expect(contrastRatio(on, accent)).toBeGreaterThanOrEqual(4.5);
-        // 核对新默认（清瓷/星海）与经典暖色（米纸/暖黑）下的强调色对比度
-        const papers = scheme === 'dark' ? (['twilight', 'warm-night'] as const) : (['porcelain', 'warm-paper'] as const);
+        // 核对新默认（霜雪/曜石）、清瓷/星海与经典暖色（米纸/暖黑）下的强调色对比度
+        const papers = scheme === 'dark' ? (['obsidian', 'twilight', 'warm-night'] as const) : (['frost', 'porcelain', 'warm-paper'] as const);
         for (const t of papers) {
           expect(contrastRatio(accent, themeVar(t, '--paper'))).toBeGreaterThanOrEqual(3);
         }

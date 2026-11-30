@@ -18,6 +18,7 @@ import {
 import type { Settings } from './types';
 
 const BASE_SETTINGS: Settings = {
+  uiStyle: 'obsidian',
   theme: 'magazine',
   accent: 'theme',
   material: 'glass',

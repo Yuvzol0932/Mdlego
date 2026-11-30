@@ -255,6 +255,8 @@ export interface TaskState {
 
 /** 主题名。magazine 为默认；night 是同一排版骨架的深色版；paper 为备选极简风。 */
 export type ThemeName =
+  | 'obsidian'
+  | 'frost'
   | 'porcelain'
   | 'celadon'
   | 'twilight'
@@ -269,6 +271,9 @@ export type ThemeName =
 /** 用户选择：具体主题，或跟随系统明暗。 */
 export type ThemeChoice = ThemeName | 'system';
 
+/** 书架/外壳视觉语言风格：极简曜石 / 经典装帧。 */
+export type UiStyleName = 'obsidian' | 'classic';
+
 /** 强调色预设。 */
 export type AccentName = 'amber' | 'rust' | 'jade' | 'sky' | 'rose' | 'violet' | 'olive' | 'slate';
 
@@ -279,6 +284,7 @@ export type MaterialName = 'glass' | 'soft' | 'solid';
 export type MotionLevel = 'off' | 'simple' | 'full';
 
 export interface Settings {
+  readonly uiStyle: UiStyleName;
   readonly theme: ThemeChoice;
   /** 强调色；'theme' = 跟随主题默认。 */
   readonly accent: AccentName | 'theme';

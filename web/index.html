@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="porcelain" data-scheme="light" data-material="glass" data-glass="2" data-motion="full">
+<html lang="zh-CN" data-style="obsidian" data-theme="frost" data-scheme="light" data-material="glass" data-glass="2" data-motion="full">
   <head>
     <meta charset="UTF-8" />
     <meta
@@ -25,6 +25,8 @@
           var stored = raw ? JSON.parse(raw) : null;
           var s = (stored && stored.settings) || {};
           var scheme = {
+            obsidian: 'dark',
+            frost: 'light',
             porcelain: 'light',
             celadon: 'light',
             twilight: 'dark',
@@ -38,8 +40,9 @@
           };
           var choice = typeof s.theme === 'string' ? s.theme : 'system';
           var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var theme = choice === 'system' ? (dark ? 'twilight' : 'porcelain') : choice;
+          var theme = choice === 'system' ? (dark ? 'obsidian' : 'frost') : choice;
           var el = document.documentElement;
+          el.setAttribute('data-style', s.uiStyle === 'classic' ? 'classic' : 'obsidian');
           el.setAttribute('data-theme', theme);
           el.setAttribute('data-scheme', scheme[theme] || 'light');
           if (s.material === 'glass' || s.material === 'soft' || s.material === 'solid') {

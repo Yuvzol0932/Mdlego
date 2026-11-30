@@ -1,31 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.8",
-  "versionCode": 1020899,
-  "releasedAt": "2026-11-29",
+  "version": "1.2.9",
+  "versionCode": 1020999,
+  "releasedAt": "2026-11-30",
   "notes": [
-    "新增离线 LaTeX 数学公式渲染（KaTeX），修复 $\\rightarrow$ 等公式乱码并增强 UTF-16 BOM / GB18030 文档解码",
-    "修复主页无法直接创建与管理文件夹的问题，支持独立保存空文件夹、主页「+ 文件夹」快捷入口及软键盘防遮挡",
-    "新增「日间·清瓷」「日间·天青」「夜间·星海」清新主题并将默认跟随系统切换为清瓷/星海（保留暖纸/暖黑经典主题）",
-    "优化正文行内代码微边框排版并修复短文档批注加载时机问题"
+    "内置「极简曜石 / 经典装帧」两套界面风格，支持在设置页或书架更多菜单一键无刷新即时切换",
+    "新增「夜间·曜石（obsidian）」与「日间·霜雪（frost）」纯粹黑白灰主题并设为空白启动与跟随系统默认组合",
+    "极简曜石模式下支持 2 列哑光纯字卡片、轻量居中名言条、方圆悬浮＋按钮及阅读时长/未读对齐排版"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.8",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.8/mdlego-1.2.8-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.9",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.8/mdlego-1.2.8-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.8/mdlego-1.2.8-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.8/mdlego-1.2.8-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
     }
   ]
 }

@@ -147,3 +147,14 @@ describe('设置迁移 v5 → v6（启动时自动检查更新）', () => {
     expect(coerceSettings({ ...v5, autoCheckUpdate: 'no' }).autoCheckUpdate).toBe(true);
   });
 });
+
+describe('设置迁移 v6 → v7（界面风格与曜石/霜雪主题）', () => {
+  it('旧设置缺省 uiStyle 时默认落 obsidian，classic 可往返，非法值回落 obsidian', () => {
+    expect(coerceSettings({ theme: 'porcelain' }).uiStyle).toBe('obsidian');
+    expect(coerceSettings({ uiStyle: 'classic', theme: 'porcelain' }).uiStyle).toBe('classic');
+    expect(coerceSettings({ uiStyle: 'weird' }).uiStyle).toBe('obsidian');
+    const obs = coerceSettings({ uiStyle: 'obsidian', theme: 'obsidian' });
+    expect(obs).toMatchObject({ uiStyle: 'obsidian', theme: 'obsidian' });
+    expect(coerceSettings(obs)).toEqual(obs);
+  });
+});

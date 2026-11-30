@@ -13,6 +13,7 @@
 
 import { collectFacets, filterDocs, isFiltering, type ShelfFilter } from '../core/library';
 import { CARD_STAGGER_MAX } from '../core/motion';
+import { styleSwitchPatch } from '../core/theme';
 import {
   BUILTIN_BANNERS,
   BUILTIN_QUOTES,
@@ -53,9 +54,9 @@ function docsSignature(state: State): string {
     + `\n--fav--${state.bookmarks.join(',')}\n--folders--${state.folders.join(',')}`;
 }
 
-/** 影响横幅的展示签名（自定义图片 / 语录 / 动效档）。 */
+/** 影响横幅与风格切换的展示签名（自定义图片 / 语录 / 动效档 / 界面风格）。 */
 function heroSignature(state: State): string {
-  return `${state.settings.bannerImage?.length ?? 0}|${state.settings.quotes.join('\u0001')}|${state.settings.motion}`;
+  return `${state.settings.bannerImage?.length ?? 0}|${state.settings.quotes.join('\u0001')}|${state.settings.motion}|${state.settings.uiStyle}`;
 }
 
 /** 正在读的那篇（继续阅读）：有进度且最近读过。 */
@@ -371,6 +372,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
   }
 
   function gridCard(doc: Doc): HTMLElement {
+    const percentLabel = doc.progress?.percent !== undefined ? `已读 ${doc.progress.percent}%` : `约 ${estimatedMinutes(doc.text)} 分钟`;
     const card = el(
       'button',
       {
@@ -382,7 +384,12 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
       },
       coverBlock(doc, 'cover--card'),
       el('span', { class: 'book-card__title', text: doc.title }),
-      el('span', { class: 'book-card__meta', text: relativeTime(doc.lastReadAt) }),
+      el(
+        'span',
+        { class: 'book-card__foot' },
+        el('span', { class: 'book-card__percent', text: percentLabel }),
+        el('span', { class: 'book-card__meta', text: relativeTime(doc.lastReadAt) }),
+      ),
       progressBar(doc.progress?.percent, `doc-progress-${doc.id}`) ??
         el('span', { class: 'progress progress--empty' }),
       el('span', { class: 'book-card__check', 'aria-hidden': 'true' }, icon('check')),
@@ -495,6 +502,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         slideShell(
           'hero-slide--quote',
           'shelf-hero-quote',
+          el('span', { class: 'hero-slide__emblem', 'aria-hidden': 'true' }, icon('edit')),
           // 装饰引号：纯 CSS 视觉锚点，不进无障碍树
           el('span', { class: 'hero-slide__mark', 'aria-hidden': 'true', text: '“' }),
           el('p', { class: 'hero-slide__quote', text: quote.text }),
@@ -544,6 +552,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
 
     for (const slide of slides) {
       if (slide.classList.contains('hero-slide--import')) continue;
+      if (state.settings.uiStyle === 'obsidian') continue;
       slide.classList.add('hero-slide--photo');
       slide.style.setProperty('background-image', `var(--hero-scrim), url("${banner.src}")`);
       slide.style.setProperty('background-size', 'cover');
@@ -923,6 +932,16 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         { id: 'shelf-sort-imported', label: SORT_LABEL.imported, checked: sort === 'imported', onSelect: () => setSort('imported') },
         { id: 'shelf-view-grid', label: '网格视图', checked: viewMode === 'grid', onSelect: () => setViewMode('grid') },
         { id: 'shelf-view-list', label: '列表视图', checked: viewMode === 'list', onSelect: () => setViewMode('list') },
+        {
+          id: 'shelf-menu-style',
+          label: deps.getState().settings.uiStyle === 'obsidian' ? '切换经典装帧风' : '切换极简曜石风',
+          icon: 'palette',
+          onSelect: () => {
+            const s = deps.getState().settings;
+            const next = s.uiStyle === 'obsidian' ? 'classic' : 'obsidian';
+            deps.dispatch({ type: 'settings/changed', patch: styleSwitchPatch(next, s.theme) });
+          },
+        },
         { id: 'shelf-menu-folders', label: '管理文件夹', icon: 'shelf', onSelect: () => deps.openFolderEditor([]) },
         { id: 'shelf-menu-import', label: '导入文档', icon: 'plus', onSelect: () => deps.requestImport() },
         { id: 'shelf-menu-settings', label: '设置', icon: 'settings', onSelect: () => deps.dispatch({ type: 'nav/tab', tab: 'settings' }) },

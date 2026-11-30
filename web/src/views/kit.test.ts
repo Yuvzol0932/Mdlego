@@ -51,7 +51,7 @@ describe('组件展示页', () => {
     const { store, deps } = rig();
     const kit = renderKit(store.getState(), deps);
     document.body.append(kit);
-    for (const t of ['system', 'porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper']) {
+    for (const t of ['system', 'obsidian', 'frost', 'porcelain', 'celadon', 'twilight', 'warm-night', 'warm-paper', 'forest', 'slate', 'magazine', 'night', 'paper']) {
       expect(kit.querySelector(`[data-testid="kit-theme-${t}"]`)).not.toBeNull();
     }
     for (const a of ACCENTS) expect(kit.querySelector(`[data-testid="accent-${a}"]`)).not.toBeNull();
@@ -77,19 +77,27 @@ describe('组件展示页', () => {
 });
 
 describe('设置页外观区', () => {
-  it('展示 9 套主题选项（含清瓷/天青/星海），并保留材质与玻璃强度控件', () => {
+  it('展示界面风格切换与 9 套主题选项，并保留材质与玻璃强度控件', () => {
     const { store, deps } = rig();
     const page = renderSettings(store.getState(), deps);
-    for (const id of ['theme-system', 'theme-porcelain', 'theme-celadon', 'theme-twilight', 'theme-warm-night', 'theme-warm-paper', 'theme-forest', 'theme-slate', 'theme-paper', 'material-glass', 'glass-level']) {
+    for (const id of ['ui-style-obsidian', 'ui-style-classic', 'theme-system', 'theme-obsidian', 'theme-frost', 'theme-porcelain', 'theme-twilight', 'theme-celadon', 'theme-warm-paper', 'theme-warm-night', 'theme-slate', 'material-glass', 'glass-level']) {
       expect(page.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
     }
     expect(page.querySelector('[data-testid="theme-night"]')).toBeNull();
     expect(page.querySelector('[data-testid="theme-magazine"]')).toBeNull();
   });
+  it('点界面风格可一键切换经典装帧与极简曜石并联动推荐主题', () => {
+    const { store, deps } = rig();
+    const page = renderSettings(store.getState(), deps);
+    page.querySelector<HTMLElement>('[data-testid="ui-style-classic"]')?.click();
+    expect(store.getState().settings.uiStyle).toBe('classic');
+    page.querySelector<HTMLElement>('[data-testid="ui-style-obsidian"]')?.click();
+    expect(store.getState().settings).toMatchObject({ uiStyle: 'obsidian', theme: 'obsidian' });
+  });
   it('点主题立刻改状态（即时预览走根节点属性，不需要刷新）', () => {
     const { store, deps } = rig();
-    renderSettings(store.getState(), deps).querySelector<HTMLElement>('[data-testid="theme-forest"]')?.click();
-    expect(store.getState().settings.theme).toBe('forest');
+    renderSettings(store.getState(), deps).querySelector<HTMLElement>('[data-testid="theme-slate"]')?.click();
+    expect(store.getState().settings.theme).toBe('slate');
   });
 
   it('关于区展示检查更新按钮与自动检查开关，开关切换即时更新设置', () => {

@@ -3,10 +3,12 @@
  * 不读 window；系统明暗、硬件核数由调用方传入。
  */
 
-import type { AccentName, MaterialName, ThemeChoice, ThemeName } from './types';
+import type { AccentName, MaterialName, ThemeChoice, ThemeName, UiStyleName } from './types';
 
 /** 主题 → 明暗。CSS 的强调色预设按明暗分档，所以必须有这张表。 */
 export const THEME_SCHEME: Readonly<Record<ThemeName, 'light' | 'dark'>> = {
+  obsidian: 'dark',
+  frost: 'light',
   porcelain: 'light',
   celadon: 'light',
   twilight: 'dark',
@@ -20,10 +22,12 @@ export const THEME_SCHEME: Readonly<Record<ThemeName, 'light' | 'dark'>> = {
 };
 
 /** 跟随系统时落到哪两套主力主题。 */
-export const SYSTEM_LIGHT: ThemeName = 'porcelain';
-export const SYSTEM_DARK: ThemeName = 'twilight';
+export const SYSTEM_LIGHT: ThemeName = 'frost';
+export const SYSTEM_DARK: ThemeName = 'obsidian';
 
 export const THEME_LABELS: Readonly<Record<ThemeName, string>> = {
+  obsidian: '夜间·曜石',
+  frost: '日间·霜雪',
   porcelain: '日间·清瓷',
   celadon: '日间·天青',
   twilight: '夜间·星海',
@@ -51,6 +55,7 @@ export const GLASS_LEVEL_MAX = 3;
 
 /** 写到 <html> 上的属性集合。 */
 export interface VisualAttrs {
+  readonly 'data-style': UiStyleName;
   readonly 'data-theme': ThemeName;
   readonly 'data-scheme': 'light' | 'dark';
   /** null 表示「跟随主题默认强调色」，调用方应移除该属性。 */
@@ -66,8 +71,23 @@ export function resolveTheme(choice: ThemeChoice, systemDark: boolean): ThemeNam
   return choice;
 }
 
+/** 切换「界面风格」时联动默认配色：极简曜石默认配 obsidian 主题，切回经典时离开纯粹黑白组。 */
+export function styleSwitchPatch(
+  uiStyle: UiStyleName,
+  currentTheme: ThemeChoice,
+): { readonly uiStyle: UiStyleName; readonly theme?: ThemeChoice; readonly accent?: 'theme' } {
+  if (uiStyle === 'obsidian') {
+    return { uiStyle, theme: 'obsidian', accent: 'theme' };
+  }
+  if (currentTheme === 'obsidian' || currentTheme === 'frost') {
+    return { uiStyle, theme: 'porcelain', accent: 'theme' };
+  }
+  return { uiStyle };
+}
+
 export function visualAttrs(
   s: {
+    uiStyle?: UiStyleName;
     theme: ThemeChoice;
     accent: AccentName | 'theme';
     material: MaterialName;
@@ -78,6 +98,7 @@ export function visualAttrs(
 ): VisualAttrs {
   const theme = resolveTheme(s.theme, systemDark);
   return {
+    'data-style': s.uiStyle === 'classic' ? 'classic' : 'obsidian',
     'data-theme': theme,
     'data-scheme': THEME_SCHEME[theme],
     'data-accent': s.accent === 'theme' ? null : s.accent,

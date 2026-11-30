@@ -23,8 +23,8 @@ import {
   TYPE_SCALE_MAX,
   TYPE_SCALE_MIN,
 } from '../core/typography';
-import { ACCENTS, GLASS_LEVEL_MAX, GLASS_LEVEL_MIN, THEME_SCHEME, resolveTheme } from '../core/theme';
-import type { MaterialName, Settings, State, ThemeChoice, ThemeName } from '../core/types';
+import { ACCENTS, GLASS_LEVEL_MAX, GLASS_LEVEL_MIN, THEME_SCHEME, resolveTheme, styleSwitchPatch } from '../core/theme';
+import type { MaterialName, Settings, State, ThemeChoice, ThemeName, UiStyleName } from '../core/types';
 import { el, icon, systemPrefersDark, type ViewDeps } from './app';
 import { accentPalette, segmentedControl, slider, stepperControl, switchControl, themeChoice } from './components';
 import type { IconName } from './icons';
@@ -74,26 +74,54 @@ export function renderSettings(state: State, deps: ViewDeps): HTMLElement {
   const themes = el('div', { class: 'settings-themes', 'data-testid': 'theme' });
   const themeChoices: ThemeChoice[] = [
     'system',
+    'obsidian',
+    'frost',
     'porcelain',
-    'celadon',
     'twilight',
+    'celadon',
     'warm-paper',
     'warm-night',
-    'forest',
     'slate',
-    'paper',
   ];
+  const syncThemePressed = (active: ThemeChoice): void => {
+    for (const node of Array.from(themes.querySelectorAll<HTMLElement>('[data-testid^="theme-"]'))) {
+      node.setAttribute('aria-pressed', node.dataset.testid === `theme-${active}` ? 'true' : 'false');
+    }
+  };
   for (const t of themeChoices) {
     themes.append(
       themeChoice({
         theme: t,
         pressed: settings.theme === t,
         testId: `theme-${t}`,
-        onSelect: () => patch({ theme: t as ThemeName | 'system' }),
+        onSelect: () => {
+          syncThemePressed(t);
+          patch({ theme: t as ThemeName | 'system' });
+        },
       }),
     );
   }
   const scheme = THEME_SCHEME[resolveTheme(settings.theme, systemPrefersDark())];
+  const accentWrap = accentPalette({ value: settings.accent, scheme, accents: ACCENTS, onSelect: (accent) => patch({ accent }) });
+  const syncAccentTheme = (): void => {
+    for (const node of Array.from(accentWrap.querySelectorAll<HTMLElement>('[data-testid]'))) {
+      node.setAttribute('aria-pressed', node.dataset.testid === 'accent-theme' ? 'true' : 'false');
+    }
+  };
+  const styleControl = segmentedControl<UiStyleName>({
+    value: settings.uiStyle,
+    testId: 'ui-style',
+    items: [
+      { value: 'obsidian', label: '极简曜石', testId: 'ui-style-obsidian' },
+      { value: 'classic', label: '经典装帧', testId: 'ui-style-classic' },
+    ],
+    onSelect: (uiStyle) => {
+      const next = styleSwitchPatch(uiStyle, deps.getState().settings.theme);
+      if (next.theme !== undefined) syncThemePressed(next.theme);
+      if (next.accent !== undefined) syncAccentTheme();
+      patch(next);
+    },
+  });
 
   const bannerPreview =
     settings.bannerImage === null
@@ -130,12 +158,19 @@ export function renderSettings(state: State, deps: ViewDeps): HTMLElement {
   const appearance = section(
     '外观',
     'palette',
-    settingRow({ icon: 'sun', label: '主题', desc: '清瓷 / 天青 / 星海 / 米纸 / 暖黑 / 墨绿 / 冷灰 / 纸面，或跟随系统', control: themes }),
+    settingRow({
+      icon: 'book',
+      label: '界面风格',
+      desc: '一键切换极简双栏纯字卡片与经典装帧封面布局，可随时自由混搭下方主题',
+      testId: 'settings-ui-style',
+      control: styleControl,
+    }),
+    settingRow({ icon: 'sun', label: '主题', desc: '曜石 / 霜雪 / 清瓷 / 星海 / 天青 / 米纸 / 暖黑 / 冷灰，或跟随系统', control: themes }),
     settingRow({
       icon: 'sparkle',
       label: '强调色',
       desc: '影响图标、选中态与进度条的强调色',
-      control: accentPalette({ value: settings.accent, scheme, accents: ACCENTS, onSelect: (accent) => patch({ accent }) }),
+      control: accentWrap,
     }),
     settingRow({
       icon: 'image',
