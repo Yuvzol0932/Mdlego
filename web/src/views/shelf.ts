@@ -666,6 +666,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
       heroTimer = null;
     }
     if (destroyed || count <= 1) return;
+    if (deps.getState().settings.uiStyle === 'obsidian') return;
     if (deps.getState().settings.motion === 'off') return;
     if (prefersReducedMotion()) return;
     heroTimer = window.setInterval(() => {
@@ -727,7 +728,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         body.append(
           el(
             'section',
-            { class: 'shelf-section', 'data-testid': 'shelf-continue' },
+            { class: 'shelf-section shelf-section--continue', 'data-testid': 'shelf-continue' },
             sectionHead('继续阅读', { label: '查看全部', testId: 'shelf-continue-all', onClick: () => setViewMode('list') }),
             continueCard(cont),
           ),

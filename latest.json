@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.9",
-  "versionCode": 1020999,
+  "version": "1.2.10",
+  "versionCode": 1021099,
   "releasedAt": "2026-11-30",
   "notes": [
-    "内置「极简曜石 / 经典装帧」两套界面风格，支持在设置页或书架更多菜单一键无刷新即时切换",
-    "新增「夜间·曜石（obsidian）」与「日间·霜雪（frost）」纯粹黑白灰主题并设为空白启动与跟随系统默认组合",
-    "极简曜石模式下支持 2 列哑光纯字卡片、轻量居中名言条、方圆悬浮＋按钮及阅读时长/未读对齐排版"
+    "收紧「极简曜石」界面风格顶部名言区空白与间距，去除冗余切页轮播与无图风景标签",
+    "取消极简模式下重复出现的继续阅读轮播卡，并隐藏冗余分节标题行",
+    "「继续阅读」改为轻量化单行极简续读条（移除旧版棕色小封面），首屏完整展示 4 张文档卡片"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.9",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.10",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.9/mdlego-1.2.9-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
     }
   ]
 }

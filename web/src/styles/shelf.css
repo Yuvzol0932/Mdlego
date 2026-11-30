@@ -1188,9 +1188,26 @@
   display: none;
 }
 
+:root[data-style='obsidian'] .hero {
+  padding-top: 0;
+}
+
+:root[data-style='obsidian'] .hero__track {
+  margin: 0 var(--sp-4);
+  overflow-x: hidden;
+}
+
+:root[data-style='obsidian'] .hero__track:has(.hero-slide--quote) .hero-slide--continue,
+:root[data-style='obsidian'] .hero__track:has(.hero-slide--quote) .hero-slide--import,
+:root[data-style='obsidian'] .hero__track:has(.hero-slide--quote) + .hero__dots {
+  display: none;
+}
+
 :root[data-style='obsidian'] .hero-slide--quote {
-  min-height: auto;
-  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+  min-height: 0;
+  justify-content: center;
+  padding: var(--sp-2) var(--sp-3);
+  gap: 4px;
   border-radius: 0;
   background: transparent;
   align-items: center;
@@ -1201,7 +1218,7 @@
 :root[data-style='obsidian'] .hero-slide__emblem {
   display: grid;
   place-items: center;
-  margin-bottom: var(--sp-1);
+  margin-bottom: 2px;
   color: var(--ink-faint);
 }
 
@@ -1216,9 +1233,9 @@
 
 :root[data-style='obsidian'] .hero-slide__quote {
   max-width: 24em;
-  font-size: 15.5px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 1.65;
+  line-height: 1.55;
   color: var(--ink);
 }
 
@@ -1233,9 +1250,15 @@
 }
 
 :root[data-style='obsidian'] .hero-slide__shuffle {
-  border-color: var(--rule);
+  padding: 3px 5px;
+  border: 0;
   background: transparent;
   color: var(--ink-faint);
+  opacity: 0.7;
+}
+
+:root[data-style='obsidian'] .hero-slide__shuffle span {
+  display: none;
 }
 
 :root[data-style='obsidian'] .hero-slide--continue,
@@ -1255,6 +1278,63 @@
 :root[data-style='obsidian'] .hero-slide--continue .hero-slide__sub,
 :root[data-style='obsidian'] .hero-slide--import .hero-slide__sub {
   color: var(--ink-faint);
+}
+
+:root[data-style='obsidian'] .shelf-body {
+  padding-top: var(--sp-2);
+  gap: var(--sp-3);
+}
+
+:root[data-style='obsidian'] .shelf-section {
+  gap: var(--sp-2);
+}
+
+:root[data-style='obsidian'] .shelf-section--continue .section-head,
+:root[data-style='obsidian'] .shelf-section:has(.shelf-filters) .section-head {
+  display: none;
+}
+
+:root[data-style='obsidian'] .continue-card {
+  padding: 10px var(--sp-3);
+  border: var(--hairline-width) solid var(--rule);
+  border-radius: var(--r-card);
+  box-shadow: none;
+  gap: var(--sp-3);
+}
+
+:root[data-style='obsidian'] .continue-card .cover--continue {
+  display: none;
+}
+
+:root[data-style='obsidian'] .continue-card__body {
+  gap: 4px;
+}
+
+:root[data-style='obsidian'] .continue-card__title {
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+
+:root[data-style='obsidian'] .continue-card__meta {
+  font-size: 11px;
+}
+
+:root[data-style='obsidian'] .continue-card .progress {
+  height: 2px;
+}
+
+:root[data-style='obsidian'] .continue-card__play {
+  width: 32px;
+  height: 32px;
+}
+
+:root[data-style='obsidian'] .continue-card__play .icon {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-style='obsidian'] .shelf-filters {
+  padding-bottom: var(--sp-1);
 }
 
 :root[data-style='obsidian'] .shelf-filter {
