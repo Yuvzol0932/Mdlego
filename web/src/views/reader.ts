@@ -167,6 +167,25 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
   const percentFill = el('i');
   const percentBar = el('span', { class: 'progress reader-dock__progress', 'data-testid': 'reader-progress' }, percentFill);
 
+  const tocDockBtn = el('button', {
+    class: 'reader-dock__btn',
+    type: 'button',
+    'data-testid': 'dock-toc',
+    'aria-label': '目录',
+    title: '目录',
+  }, icon('list'));
+  tocDockBtn.addEventListener('click', () => deps.openToc());
+
+  const marksDockBadge = el('span', { class: 'reader-dock__badge', 'data-testid': 'dock-marks-badge', hidden: '' });
+  const marksDockBtn = el('button', {
+    class: 'reader-dock__btn reader-dock__btn--marks',
+    type: 'button',
+    'data-testid': 'dock-marks',
+    'aria-label': '批注',
+    title: '批注',
+  }, icon('note'), marksDockBadge);
+  marksDockBtn.addEventListener('click', () => deps.openMarks());
+
   const typesetBtn = el('button', {
     class: 'reader-dock__btn reader-dock__aa',
     type: 'button',
@@ -199,7 +218,7 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
     'nav',
     { class: 'reader-dock glass', 'data-testid': 'reader-bar', 'aria-label': '阅读工具' },
     el('div', { class: 'reader-dock__meta' }, percentText, percentBar),
-    el('div', { class: 'reader-dock__actions' }, typesetBtn, themeBtn, nextBtn),
+    el('div', { class: 'reader-dock__actions' }, tocDockBtn, marksDockBtn, typesetBtn, themeBtn, nextBtn),
   );
 
   const main = el('main', { class: 'main main--reader' });
@@ -767,6 +786,9 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
         if (mark === undefined) return;
         showMarkActions(rect, {
           quote: mark.anchor.quote,
+          note: mark.note,
+          color: mark.color,
+          onRecolor: (color) => deps.recolorMark?.(markId, color),
           onDelete: () => deps.removeMark(markId),
           onEditNote: () => deps.openNoteForMark(markId),
           onCopy: (text) => deps.copyText(text),
@@ -1115,10 +1137,17 @@ export function createReaderPage(initial: State, deps: ViewDeps): PageView {
       armRemainder();
     }
 
+    // 底栏批注角标
+    const markCount = state.marks.length;
+    marksDockBadge.hidden = markCount === 0;
+    if (markCount > 0) {
+      marksDockBadge.textContent = markCount > 99 ? '99+' : String(markCount);
+    }
+
     // 标注高亮：渲染结果或标注变化时重画（CSS Highlight API，不改正文 DOM）
     if (article !== null && state.render !== null) {
       const marksKey = `${generation}|${state.marks
-        .map((m) => `${m.id}:${m.anchor.bid}:${m.anchor.start}:${m.anchor.end}:${m.note ?? ''}`)
+        .map((m) => `${m.id}:${m.type}:${m.color ?? ''}:${m.anchor.bid}:${m.anchor.start}:${m.anchor.end}:${m.note ?? ''}`)
         .join('|')}`;
       if (marksKey !== lastMarksKey) {
         lastMarksKey = marksKey;

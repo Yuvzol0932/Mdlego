@@ -63,6 +63,11 @@ export interface NormalizedPosition {
   readonly node: Text;
   /** 该字符在 `node.data` 内的下标，从 0 开始。 */
   readonly offset: number;
+  /** 原子公式片段的终点（仅来自 `[data-math-text]` 时有值）。 */
+  readonly endNode?: Text;
+  readonly endOffset?: number;
+  /** 所属原子公式元素，供坐标命中与选区整块匹配。 */
+  readonly mathEl?: HTMLElement;
 }
 
 /**
@@ -79,9 +84,6 @@ export interface NormalizedIndex {
 /** 与 collapseWhitespace 里的 `\s` 完全一致（含全角空格、换行、制表符等）。 */
 const WHITESPACE = /\s/;
 
-/** TreeWalker 的 SHOW_TEXT。写成常量，避免依赖 NodeFilter 全局（测试环境可能没有）。 */
-const SHOW_TEXT = 4;
-
 /** 这些元素里的文本不是正文，不参与偏移（SVG 的 `<text>` 也算）。 */
 const SKIPPED_TEXT_ANCESTOR = 'script, style, svg';
 
@@ -92,30 +94,66 @@ const SKIPPED_TEXT_ANCESTOR = 'script, style, svg';
  * 连续空白折叠成一个空格，**两端空白去掉（trim）**。唯一区别是这里同时记下
  * 每个归一化字符来自哪个文本节点的哪个下标，用于反向生成 Range。
  *
+ * 遇到嵌套的 `[data-bid]` 子块（如嵌套列表 `<li>`、列表内块级公式或引用段落）直接跳过，
+ * 避免父块吞入子块文本导致偏移空间污染与重复标柱。
+ * 遇到带 `data-math-text` 的公式元素时，以渲染器写出的纯文本作原子映射，不再深入 KaTeX 内部 DOM
+ * （消除 `\u200b` 零宽字符与上下标错序）。
+ *
  * 折叠出来的空格映射到该空白段的第一个字符位置；被 trim 掉的两端空白没有位置。
  */
 export function buildNormalizedIndex(root: HTMLElement): NormalizedIndex {
-  const walker = root.ownerDocument.createTreeWalker(root, SHOW_TEXT);
-  const nodes: Text[] = [];
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (node.nodeType !== Node.TEXT_NODE) continue;
-    const text = node as Text;
-    if (text.data.length === 0) continue;
-    const parent = text.parentElement;
-    if (parent !== null && parent.closest(SKIPPED_TEXT_ANCESTOR) !== null) continue;
-    nodes.push(text);
-  }
-
-  // 先把所有文本节点按文档顺序拼成原文，并记下每个原文下标来自哪个节点。
   let raw = '';
   const rawPositions: NormalizedPosition[] = [];
-  for (const node of nodes) {
-    const data = node.data;
+
+  const pushTextNode = (text: Text): void => {
+    const data = text.data;
+    if (data.length === 0) return;
     for (let i = 0; i < data.length; i++) {
-      rawPositions.push({ node, offset: i });
+      rawPositions.push({ node: text, offset: i });
     }
     raw += data;
-  }
+  };
+
+  const pushMathElement = (mathEl: HTMLElement): void => {
+    const mathText = mathEl.getAttribute('data-math-text') ?? '';
+    if (mathText.length === 0) return;
+    const first = firstTextNode(mathEl);
+    const last = lastTextNode(mathEl);
+    if (first === null || last === null) return;
+    const pos: NormalizedPosition = {
+      node: first,
+      offset: 0,
+      endNode: last,
+      endOffset: last.data.length,
+      mathEl,
+    };
+    for (let i = 0; i < mathText.length; i++) {
+      rawPositions.push(pos);
+    }
+    raw += mathText;
+  };
+
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      pushTextNode(node as Text);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    if (el !== root) {
+      if (el.matches(SKIPPED_TEXT_ANCESTOR)) return;
+      if (el.hasAttribute('data-bid')) return;
+    }
+    if (el.hasAttribute('data-math-text')) {
+      pushMathElement(el);
+      return;
+    }
+    for (let child = el.firstChild; child !== null; child = child.nextSibling) {
+      walk(child);
+    }
+  };
+
+  walk(root);
 
   // 再按 collapseWhitespace 的规则折叠：逐字符扫描，空白段只留一个空格，
   // 段前或段后没有实质字符（即位于全文两端）就整段丢掉，等价于 trim。
@@ -268,7 +306,11 @@ function buildRange(
   const range = doc.createRange();
   try {
     range.setStart(startPosition.node, startPosition.offset);
-    range.setEnd(endPosition.node, endPosition.offset + 1);
+    if (endPosition.endNode !== undefined && endPosition.endOffset !== undefined) {
+      range.setEnd(endPosition.endNode, endPosition.endOffset);
+    } else {
+      range.setEnd(endPosition.node, endPosition.offset + 1);
+    }
   } catch {
     // 文本节点已脱离文档（正文刚被替换）时宁可这一帧不画，也不要抛出去搞崩阅读页
     return null;
@@ -445,6 +487,12 @@ function blockOfNode(article: HTMLElement, node: Node): HTMLElement | null {
  * 找不到（节点不在块文本里，如 script/隐藏内容）返回 null。
  */
 function normalizedOffsetAt(index: NormalizedIndex, node: Text, offset: number): number | null {
+  const mathEl = node.parentElement?.closest<HTMLElement>('[data-math-text]') ?? null;
+  if (mathEl !== null) {
+    for (let i = 0; i < index.positions.length; i++) {
+      if (index.positions[i]?.mathEl === mathEl) return i;
+    }
+  }
   let before = -1;
   let after = -1;
   for (let i = 0; i < index.positions.length; i++) {

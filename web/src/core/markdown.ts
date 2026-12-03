@@ -89,17 +89,135 @@ const LATEX_SYMBOLS: Readonly<Record<string, string>> = {
   Phi: 'Φ',
   Psi: 'Ψ',
   Omega: 'Ω',
+  implies: '⇒',
+  impliedby: '⇐',
+  mid: '|',
+  vert: '|',
+  Vert: '‖',
+  setminus: '∖',
+  varnothing: '∅',
+  land: '∧',
+  lor: '∨',
+  neg: '¬',
+  lnot: '¬',
+  therefore: '∴',
+  because: '∵',
+  perp: '⊥',
+  parallel: '∥',
+  cong: '≅',
+  simeq: '≃',
+  ll: '≪',
+  gg: '≫',
+  circ: '∘',
+  bullet: '•',
+  ln: 'ln',
+  log: 'log',
+  lim: 'lim',
+  sin: 'sin',
+  cos: 'cos',
+  tan: 'tan',
+  exp: 'exp',
+  max: 'max',
+  min: 'min',
+  sup: 'sup',
+  inf: 'inf',
 };
 
-/** 把常见 LaTeX 公式转成易读纯文本（供目录、搜索片段与标题提取使用）。 */
+const LBRACE_PLACEHOLDER = '\uE001';
+const RBRACE_PLACEHOLDER = '\uE002';
+
+/** 读取从 `start` 开始的花括号分组 `{...}`，返回内容与右括号后下标；不匹配返回 null。 */
+function readBraceGroup(input: string, start: number): { content: string; next: number } | null {
+  let i = start;
+  while (i < input.length && /\s/.test(input[i] ?? '')) i++;
+  if (input[i] !== '{') return null;
+  let depth = 1;
+  i++;
+  const bodyStart = i;
+  while (i < input.length && depth > 0) {
+    const ch = input[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    i++;
+  }
+  if (depth !== 0) return null;
+  return { content: input.slice(bodyStart, i - 1), next: i };
+}
+
+/** 从内到外把 `\frac{a}{b}` / `\dfrac{a}{b}` / `\tfrac{a}{b}` 替换为易读分式 `a/b`。 */
+function replaceFractions(input: string): string {
+  let out = input;
+  const cmdRe = /\\(?:d|t)?frac\b/;
+  for (let pass = 0; pass < 12; pass++) {
+    const match = cmdRe.exec(out);
+    if (match === null) break;
+    const numGroup = readBraceGroup(out, match.index + match[0].length);
+    if (numGroup === null) break;
+    const denGroup = readBraceGroup(out, numGroup.next);
+    if (denGroup === null) break;
+
+    const num = replaceFractions(numGroup.content).trim();
+    const den = replaceFractions(denGroup.content).trim();
+    const wrap = (part: string): string => (/[\s+\-*/=]/.test(part) ? `(${part})` : part);
+    const formatted = `${wrap(num)}/${wrap(den)}`;
+    out = out.slice(0, match.index) + formatted + out.slice(denGroup.next);
+  }
+  return out;
+}
+
+/** 转换 `\bar{X}` / `\overline{X}` 为 `X̄`（单字符加组合上划线，否则保留字母）。 */
+function replaceOverlines(input: string): string {
+  let out = input;
+  const cmdRe = /\\(?:bar|overline)\b/;
+  for (let pass = 0; pass < 8; pass++) {
+    const match = cmdRe.exec(out);
+    if (match === null) break;
+    const group = readBraceGroup(out, match.index + match[0].length);
+    if (group === null) break;
+    const inner = group.content.trim();
+    const formatted = inner.length === 1 ? `${inner}\u0304` : inner;
+    out = out.slice(0, match.index) + formatted + out.slice(group.next);
+  }
+  return out;
+}
+
+/** 把常见 LaTeX 公式转成易读纯文本（供目录、搜索片段、标题提取与公式原子批注使用）。 */
 export function mathToPlainText(latex: string): string {
-  const replaced = latex
-    .replace(/\\(?:text|mathrm|mathbf|mathit|operatorname)\s*\{([^{}]*)\}/g, '$1')
-    .replace(/\\(?:left|right)\b/g, '')
-    .replace(/\\([a-zA-Z]+)/g, (_, cmd: string) => LATEX_SYMBOLS[cmd] ?? cmd)
-    .replace(/\\([,%&])/g, '$1')
+  let replaced = latex
+    // 1. 保护转义花括号 \{ \}，避免后续剥离分组 {} 时丢失集合/事件花括号
+    .replace(/\\\{/g, LBRACE_PLACEHOLDER)
+    .replace(/\\\}/g, RBRACE_PLACEHOLDER)
+    // 2. 分段函数环境 cases：换行变分号，对齐符 & 变逗号空格
+    .replace(/\\begin\{cases\}([\s\S]*?)\\end\{cases\}/g, (_, body: string) =>
+      body
+        .replace(/\\\\/g, '；')
+        .replace(/&/g, ', '),
+    )
+    // 3. 文本包装命令
+    .replace(/\\(?:text|mathrm|mathbf|mathit|operatorname|mathcal|mathbb)\s*\{([^{}]*)\}/g, '$1')
+    // 4. 剥离排版/尺寸控制命令（注意 `\limits_` 紧接下划线，`_` 是 \w，不能用右侧 \b）
+    .replace(/\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle|limits|nolimits|left|right|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|big|Big|bigg|Bigg)(?![a-zA-Z])/g, '');
+
+  // 5. 分式与上划线
+  replaced = replaceFractions(replaced);
+  replaced = replaceOverlines(replaced);
+
+  // 6. 间距与符号命令
+  replaced = replaced
+    .replace(/\\(?:qquad|quad)\b/g, ' ')
     .replace(/\\[,;:!\s]/g, ' ')
-    .replace(/[{}]/g, '');
+    .replace(/\\([a-zA-Z]+)/g, (_, cmd: string) => LATEX_SYMBOLS[cmd] ?? cmd)
+    .replace(/\\([%&$#_])/g, '$1')
+    .replace(/[{}]/g, '')
+    .split(LBRACE_PLACEHOLDER)
+    .join('{')
+    .split(RBRACE_PLACEHOLDER)
+    .join('}');
+
   return collapseWhitespace(replaced);
 }
 
@@ -218,11 +336,118 @@ const TABLE_EXPAND_SVG =
   '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">' +
   '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>';
 
-/** 一级标题的章节前缀：「第 N 章 / 第 N 节」。 */
-const CHAPTER_PREFIX = /^第\s*(\d{1,4}|[〇零一二三四五六七八九十百两]+)\s*([章节])\s*/;
+/** 一级标题的章节前缀：「第 N 章 / 第 N 节」（可选吞掉紧跟的冒号/分隔符）。 */
+const CHAPTER_PREFIX = /^第\s*(\d{1,4}|[〇零一二三四五六七八九十百两]+)\s*([章节])\s*(?:[:：·—–\-、．.]\s*)?/;
 
 /** 「N. / N、/ N．」形式的数字编号（要求分隔符后是空白，避免把 1.5 拆开）。 */
 const NUMBER_PREFIX = /^(\d{1,4})\s*[.、．]\s+/;
+
+/** 中文/全角标点与 CJK 字符判断，用于修正 CommonMark 的 * flanking 规则。 */
+const CJK_CHAR_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE4F]/;
+const CJK_CLOSE_PUNCT_RE = /[）”’】》」』〕〉！？。，、；：…—～)\]"']/;
+const CJK_OPEN_PUNCT_RE = /[（“‘【《「『〔〈(["']/;
+
+interface DelimiterLike {
+  marker: number;
+  length: number;
+  token: number;
+  end: number;
+  open: boolean;
+  close: boolean;
+}
+
+/**
+ * 修复中文标点及公式边界的 `**...**` 加粗失效（CommonMark CJK Flanking）。
+ *
+ * CommonMark 规范中，若 `**` 紧挨标点且另一侧是中文汉字（例如 `用**分段点…（连续性）**补齐`
+ * 或 `已知**“至少……”**先算`），`）**补` 会因为左侧标点右侧字母被判为 `close: false`。
+ * 这里在 `balance_pairs` 之前按相邻 token / 字符上下文补正 `open` / `close`。
+ */
+function installCjkEmphasisFix(md: MarkdownIt): void {
+  md.inline.ruler2.before('balance_pairs', 'cjk_emphasis_flanking', (state) => {
+    const delims = state.delimiters as unknown as DelimiterLike[];
+    const tokens = state.tokens as unknown as TokenLike[];
+    if (delims.length === 0) return false;
+
+    const prevContext = (tokenIdx: number): { ch: string; isInlineObj: boolean } => {
+      for (let i = tokenIdx - 1; i >= 0; i--) {
+        const t = tokens[i];
+        if (!t) continue;
+        if (t.type === 'math_inline' || t.type === 'code_inline') {
+          return { ch: '', isInlineObj: true };
+        }
+        if (t.type === 'text' && t.content.length > 0) {
+          return { ch: t.content[t.content.length - 1] ?? '', isInlineObj: false };
+        }
+        if (t.type === 'softbreak' || t.type === 'hardbreak') {
+          return { ch: '\n', isInlineObj: false };
+        }
+      }
+      return { ch: '', isInlineObj: false };
+    };
+
+    const nextContext = (tokenIdx: number): { ch: string; isInlineObj: boolean } => {
+      for (let i = tokenIdx + 1; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (!t) continue;
+        if (t.type === 'math_inline' || t.type === 'code_inline') {
+          return { ch: '', isInlineObj: true };
+        }
+        if (t.type === 'text' && t.content.length > 0) {
+          return { ch: t.content[0] ?? '', isInlineObj: false };
+        }
+        if (t.type === 'softbreak' || t.type === 'hardbreak') {
+          return { ch: '\n', isInlineObj: false };
+        }
+      }
+      return { ch: '', isInlineObj: false };
+    };
+
+    let i = 0;
+    while (i < delims.length) {
+      const first = delims[i];
+      if (!first || first.marker !== 0x2a /* * */) {
+        i++;
+        continue;
+      }
+      // 同一组连续 `*` 拥有连续的 token 下标
+      let end = i;
+      while (end + 1 < delims.length) {
+        const next = delims[end + 1];
+        const curr = delims[end];
+        if (!next || !curr || next.marker !== 0x2a || next.token !== curr.token + 1) break;
+        end++;
+      }
+
+      const last = delims[end]!;
+      const before = prevContext(first.token);
+      const after = nextContext(last.token);
+
+      const canFixClose =
+        !first.close &&
+        (CJK_CLOSE_PUNCT_RE.test(before.ch) || before.isInlineObj) &&
+        (CJK_CHAR_RE.test(after.ch) || after.isInlineObj || (after.ch !== '' && !/\s/.test(after.ch) && /[^\x00-\x7F]/.test(before.ch)));
+
+      const canFixOpen =
+        !first.open &&
+        (CJK_CHAR_RE.test(before.ch) || before.isInlineObj) &&
+        (CJK_OPEN_PUNCT_RE.test(after.ch) || after.isInlineObj);
+
+      if (canFixClose || canFixOpen) {
+        for (let k = i; k <= end; k++) {
+          const d = delims[k];
+          if (!d) continue;
+          if (canFixClose) d.close = true;
+          if (canFixOpen) d.open = true;
+        }
+      }
+
+      i = end + 1;
+    }
+
+    return false;
+  });
+}
 
 /**
  * 创建一个配置好的 markdown-it 实例。
@@ -291,6 +516,9 @@ function createParser(): MarkdownIt {
 
   // 离线 LaTeX 数学公式（$...$ / \(...\) / $$...$$ / \[...\]）
   installMathRules(md);
+
+  // 中文标点与公式边界的 **加粗** 兼容性修正
+  installCjkEmphasisFix(md);
 
   return md;
 }
@@ -574,13 +802,37 @@ function annotateListItemTokens(tokens: TokenLike[]): number {
     const ordinal = ordinalByText.get(prefix) ?? 0;
     ordinalByText.set(prefix, ordinal + 1);
 
-    token.attrSet('data-bid', makeBid('li', text, ordinal));
+    const bid = makeBid('li', text, ordinal);
+    token.attrSet('data-bid', bid);
     token.attrSet('data-kind', 'li');
-    recordBlockText(token.attrGet('data-bid') ?? '', plainTextFromInline(inline));
+    recordBlockText(bid, collectListItemPlainText(tokens, i));
     count++;
   }
 
   return count;
+}
+
+/** 收集列表项直属隐藏段落的纯文本（跳过嵌套列表/块级公式/引用等自有 bid 的子块）。 */
+function collectListItemPlainText(tokens: TokenLike[], itemIndex: number): string {
+  const itemOpen = tokens[itemIndex];
+  if (!itemOpen) return '';
+  const itemLevel = itemOpen.level;
+  const segments: string[] = [];
+
+  for (let j = itemIndex + 1; j < tokens.length; j++) {
+    const inner = tokens[j];
+    if (!inner) continue;
+    if (inner.type === 'list_item_close' && inner.level === itemLevel) break;
+    if (inner.type === 'paragraph_open' && inner.hidden && inner.level === itemLevel + 1) {
+      const inline = tokens[j + 1];
+      if (inline && inline.type === 'inline') {
+        const segment = plainTextFromInline(inline);
+        if (segment.length > 0) segments.push(segment);
+      }
+    }
+  }
+
+  return collapseWhitespace(segments.join(' '));
 }
 
 /** 找到列表项（起始索引 itemIndex）内部第一个 inline token。 */
@@ -837,14 +1089,16 @@ function installMathRules(md: MarkdownIt): void {
   md.renderer.rules['math_inline'] = (tokens, idx) => {
     const token = tokens[idx];
     if (token === undefined) return '';
-    return `<span class="md-math md-math--inline">${renderLatex(token.content, token.markup === '$$')}</span>`;
+    const plain = escapeHtml(mathToPlainText(token.content));
+    return `<span class="md-math md-math--inline" data-math-text="${plain}">${renderLatex(token.content, token.markup === '$$')}</span>`;
   };
 
   md.renderer.rules['math_block'] = (tokens, idx, _options, _env, self) => {
     const token = tokens[idx];
     if (token === undefined) return '';
     const attrs = self.renderAttrs(token);
-    return `<div class="md-math md-math--block"${attrs}>${renderLatex(token.content, true)}</div>\n`;
+    const plain = escapeHtml(mathToPlainText(token.content));
+    return `<div class="md-math md-math--block"${attrs} data-math-text="${plain}">${renderLatex(token.content, true)}</div>\n`;
   };
 }
 
@@ -989,7 +1243,7 @@ function applyH1Eyebrows(md: MarkdownIt, tokens: TokenLike[]): void {
     inline.children = [
       htmlToken(
         inline,
-        `<span class="h1-eyebrow">${escapeHtml(eyebrowText(match))}</span><span class="h1-text">`,
+        `<span class="h1-eyebrow">${escapeHtml(eyebrowText(match))}</span>\n<span class="h1-text">`,
       ),
       ...restChildren,
       htmlToken(inline, '</span>'),

@@ -230,8 +230,47 @@ function getRangeEdgeRects(range: Range): { start: DOMRect; end: DOMRect; box: D
 
 // ── Range ↔ 选区切片（纯 DOM 换算，导出供测试）──
 
-/** 把 Range 切成「块 + 归一化偏移」的若干片；空白片丢弃。 */
+function firstEdgeTextNodeIn(node: Node): Text | null {
+  return findEdgeTextNode(node, false);
+}
+
+function lastEdgeTextNodeIn(node: Node): Text | null {
+  return findEdgeTextNode(node, true);
+}
+
+/** 把任意 DOM 边界（Text 或 Element + offset）规范化为精确的 TextPoint（不要求处于 article 内，用于跨块比较）。 */
+function resolveRangeBoundary(container: Node, offset: number, side: 'start' | 'end'): TextPoint | null {
+  if (container.nodeType === Node.TEXT_NODE) {
+    const text = container as Text;
+    return { node: text, offset: clampOffset(text, offset) };
+  }
+  if (container.nodeType !== Node.ELEMENT_NODE) return null;
+  const children = container.childNodes;
+  const at = Math.max(0, Math.min(offset, children.length));
+  const tryForward = (): TextPoint | null => {
+    for (let i = at; i < children.length; i++) {
+      const node = firstEdgeTextNodeIn(children[i] as Node);
+      if (node !== null) return { node, offset: 0 };
+    }
+    return null;
+  };
+  const tryBackward = (): TextPoint | null => {
+    for (let i = at - 1; i >= 0; i--) {
+      const node = lastEdgeTextNodeIn(children[i] as Node);
+      if (node !== null) return { node, offset: node.data.length };
+    }
+    return null;
+  };
+  return side === 'start' ? (tryForward() ?? tryBackward()) : (tryBackward() ?? tryForward());
+}
+
+/** 把 Range 切成「块 + 归一化偏移」的若干片；空白片与纯子块选区丢弃。 */
 export function rangeToParts(article: HTMLElement, range: Range): SelectionPart[] {
+  const rangeStart = resolveRangeBoundary(range.startContainer, range.startOffset, 'start');
+  const rangeEnd = resolveRangeBoundary(range.endContainer, range.endOffset, 'end');
+  if (rangeStart === null || rangeEnd === null) return [];
+  if (compareTextPoints(rangeStart, rangeEnd) >= 0) return [];
+
   const parts: SelectionPart[] = [];
   const blocks = article.querySelectorAll<HTMLElement>('[data-bid]');
   for (const block of blocks) {
@@ -245,14 +284,24 @@ export function rangeToParts(article: HTMLElement, range: Range): SelectionPart[
     const bid = block.getAttribute('data-bid');
     if (bid === null) continue;
     const index = buildNormalizedIndex(block);
-    if (index.text.length === 0) continue;
-    const local = intersectRange(range, block);
-    if (local === null) continue;
-    const a = offsetAtPoint(index, block, local.startContainer, local.startOffset, 'start');
-    const b = offsetAtPoint(index, block, local.endContainer, local.endOffset, 'end');
-    const from = Math.max(0, Math.min(a, b));
-    const to = Math.min(index.text.length, Math.max(a, b));
-    if (to <= from) continue;
+    if (index.positions.length === 0) continue;
+
+    let from = -1;
+    let to = -1;
+    for (let i = 0; i < index.positions.length; i++) {
+      const pos = index.positions[i];
+      if (pos === undefined) continue;
+      const unitStart: TextPoint = { node: pos.node, offset: pos.offset };
+      const unitEnd: TextPoint = {
+        node: pos.endNode ?? pos.node,
+        offset: pos.endOffset ?? pos.offset + 1,
+      };
+      if (compareTextPoints(unitStart, rangeEnd) < 0 && compareTextPoints(unitEnd, rangeStart) > 0) {
+        if (from < 0) from = i;
+        to = i + 1;
+      }
+    }
+    if (from < 0 || to <= from) continue;
     const quote = index.text.slice(from, to);
     if (quote.trim().length === 0) continue;
     parts.push({ bid, start: from, end: to, quote });
@@ -260,23 +309,7 @@ export function rangeToParts(article: HTMLElement, range: Range): SelectionPart[
   return parts;
 }
 
-/** 取 Range 与块内容的交集；不相交返回 null。 */
-function intersectRange(range: Range, block: HTMLElement): Range | null {
-  const bounds = document.createRange();
-  bounds.selectNodeContents(block);
-  const startBefore = range.compareBoundaryPoints(Range.START_TO_START, bounds) < 0;
-  const endAfter = range.compareBoundaryPoints(Range.END_TO_END, bounds) > 0;
-  const local = range.cloneRange();
-  try {
-    if (startBefore) local.setStart(block, 0);
-    if (endAfter) local.setEnd(block, block.childNodes.length);
-    return local.collapsed ? null : local;
-  } catch {
-    return null;
-  }
-}
-
-/** DOM 点 → 块内归一化偏移（元素节点退到最近文本节点）。 */
+/** DOM 点 → 块内归一化偏移（支持原子公式节点）。 */
 function offsetAtPoint(
   index: NormalizedIndex,
   block: HTMLElement,
@@ -287,20 +320,18 @@ function offsetAtPoint(
   let target: Text | null = node.nodeType === Node.TEXT_NODE ? (node as Text) : null;
   let targetOffset = offset;
   if (target === null) {
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    let first: Text | null = null;
-    let last: Text | null = null;
-    for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
-      if (first === null) first = n as Text;
-      last = n as Text;
-    }
-    target = side === 'start' ? first : last;
+    target = side === 'start' ? firstEdgeTextNodeIn(block) : lastEdgeTextNodeIn(block);
     targetOffset = side === 'start' ? 0 : (target?.data.length ?? 0);
   }
   if (target === null) return side === 'start' ? 0 : index.text.length;
 
-  // 起点与终点统一规则：找该 DOM 点之后的第一个归一化字符位置。
-  // （end 是 Range 的「结束边界」，即该偏移之前的字符都算选中）
+  const mathEl = target.parentElement?.closest<HTMLElement>('[data-math-text]') ?? null;
+  if (mathEl !== null) {
+    for (let i = 0; i < index.positions.length; i++) {
+      if (index.positions[i]?.mathEl === mathEl) return i;
+    }
+  }
+
   let best = index.text.length;
   for (let i = 0; i < index.positions.length; i++) {
     const pos = index.positions[i];
@@ -369,7 +400,7 @@ function colorButton(color: HighlightColor, label: string, onPick: () => void): 
 }
 
 function buildSelectionToolbar(parts: readonly SelectionPart[], rect: DOMRect, handlers: SelectionHandlers): HTMLElement {
-  const text = parts.map((part) => part.quote).join('');
+  const text = parts.map((part) => part.quote).join(parts.length > 1 ? '\n' : '');
   const bar = el('div', { class: 'sel-toolbar', role: 'toolbar', 'data-testid': SELECTION_TOOLBAR });
   const act = (type: MarkType, color: HighlightColor | null): void => {
     hideSelectionToolbar();
@@ -459,14 +490,75 @@ function positionHandles(range: Range): void {
   activeHandles.end.style.setProperty('height', `${Math.round(endLineH + 24)}px`);
 }
 
-/** 已有标注的动作条：删除 / 编辑备注 / 复制原文。 */
+/** 已有标注的动作条：支持原地批注摘要预览、4 色一键换色、删除 / 编辑备注 / 复制原文。 */
 export function showMarkActions(
   rect: DOMRect,
-  handlers: { onDelete: () => void; onEditNote: () => void; onCopy: (text: string) => void; quote: string },
+  handlers: {
+    onDelete: () => void;
+    onEditNote: () => void;
+    onCopy: (text: string) => void;
+    quote: string;
+    note?: string | null;
+    color?: HighlightColor | null;
+    onRecolor?: (color: HighlightColor) => void;
+  },
 ): void {
   hideSelectionToolbar();
-  const bar = el('div', { class: 'sel-toolbar', role: 'toolbar', 'data-testid': ACTION_TOOLBAR });
-  bar.append(
+  const noteText = handlers.note?.trim() ?? '';
+  const hasNote = noteText.length > 0;
+  const bar = el('div', {
+    class: hasNote ? 'sel-toolbar sel-toolbar--card' : 'sel-toolbar',
+    role: 'toolbar',
+    'data-testid': ACTION_TOOLBAR,
+  });
+
+  if (hasNote) {
+    const preview = el(
+      'button',
+      {
+        class: 'sel-toolbar__note',
+        type: 'button',
+        'data-testid': 'mark-note-preview',
+        'aria-label': '点击编辑批注',
+        title: '点击编辑批注',
+      },
+      el('span', { class: 'sel-toolbar__note-tag', text: '批注' }),
+      el('span', { class: 'sel-toolbar__note-text', text: noteText }),
+    );
+    preview.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      hideSelectionToolbar();
+      handlers.onEditNote();
+    });
+    bar.append(preview);
+  }
+
+  const row = hasNote ? el('div', { class: 'sel-toolbar__row' }) : bar;
+
+  if (handlers.onRecolor !== undefined) {
+    const onRecolor = handlers.onRecolor;
+    const colors: Array<[HighlightColor, string]> = [
+      ['yellow', '切为黄色'],
+      ['green', '切为绿色'],
+      ['blue', '切为蓝色'],
+      ['pink', '切为粉色'],
+    ];
+    for (const [color, label] of colors) {
+      const btn = colorButton(color, label, () => {
+        hideSelectionToolbar();
+        onRecolor(color);
+      });
+      if ((handlers.color ?? 'yellow') === color) {
+        btn.classList.add('is-active');
+        btn.setAttribute('aria-pressed', 'true');
+      }
+      row.append(btn);
+    }
+    row.append(el('span', { class: 'sel-toolbar__sep', 'aria-hidden': 'true' }));
+  }
+
+  row.append(
     button('删除标注', 'mark-delete', icon('trash'), () => {
       hideSelectionToolbar();
       handlers.onDelete();
@@ -480,6 +572,8 @@ export function showMarkActions(
       handlers.onCopy(handlers.quote);
     }),
   );
+
+  if (hasNote) bar.append(row);
   placeBar(bar, rect);
   activeToolbar = bar;
 }
@@ -606,6 +700,26 @@ function wordRangeAtPoint(
   if (blockTexts === null) return null;
   const block = blockOfPoint(article, point);
   if (block === null) return null;
+
+  // 长按落在公式内：直接选中整个行内或块级公式，避免按单个符号切碎
+  const mathEl = point.node.parentElement?.closest<HTMLElement>('[data-math-text]') ?? null;
+  if (mathEl !== null && block.contains(mathEl)) {
+    const first = firstEdgeTextNodeIn(mathEl);
+    const last = lastEdgeTextNodeIn(mathEl);
+    if (first !== null && last !== null) {
+      const range = document.createRange();
+      try {
+        range.setStart(first, 0);
+        range.setEnd(last, last.data.length);
+        const box = mathEl.getBoundingClientRect();
+        const rect = box.width > 0 || box.height > 0 ? box : range.getBoundingClientRect();
+        return { range, rect };
+      } catch {
+        return null;
+      }
+    }
+  }
+
   const index = buildNormalizedIndex(block);
   const offset = offsetAtPoint(index, block, point.node, point.offset, 'start');
   const word = longPressRangeInText(index.text, offset);
@@ -616,7 +730,11 @@ function wordRangeAtPoint(
   const range = document.createRange();
   try {
     range.setStart(startPos.node, startPos.offset);
-    range.setEnd(endPos.node, endPos.offset + 1);
+    if (endPos.endNode !== undefined && endPos.endOffset !== undefined) {
+      range.setEnd(endPos.endNode, endPos.endOffset);
+    } else {
+      range.setEnd(endPos.node, endPos.offset + 1);
+    }
   } catch {
     return null;
   }

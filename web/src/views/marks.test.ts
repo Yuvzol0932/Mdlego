@@ -80,4 +80,32 @@ describe('批注列表', () => {
     expect(document.querySelector('[data-testid="marks-empty"]')?.hasAttribute('hidden')).toBe(false);
     expect(document.querySelector('[data-testid="marks-count"]')?.textContent).toContain('共 0 条');
   });
+
+  it('支持按「批注」与颜色筛选标注列表', () => {
+    render({
+      title: '文档',
+      marks: [
+        mark('y', { color: 'yellow' }),
+        mark('g', { color: 'green' }),
+        mark('n', { type: 'note', color: null, note: '考前必背' }),
+      ],
+      orphans: new Set(),
+      blockTexts: BLOCKS,
+    });
+    expect(document.querySelectorAll('[data-testid="mark-item"]')).toHaveLength(3);
+
+    document.querySelector<HTMLElement>('[data-testid="marks-filter-note"]')?.click();
+    const noteItems = document.querySelectorAll('[data-testid="mark-item"]');
+    expect(noteItems).toHaveLength(1);
+    expect(noteItems[0]?.getAttribute('data-mark-id')).toBe('n');
+    expect(document.querySelector('[data-testid="marks-count"]')?.textContent).toBe('1 / 3 条');
+
+    document.querySelector<HTMLElement>('[data-testid="marks-filter-green"]')?.click();
+    const greenItems = document.querySelectorAll('[data-testid="mark-item"]');
+    expect(greenItems).toHaveLength(1);
+    expect(greenItems[0]?.getAttribute('data-mark-id')).toBe('g');
+
+    document.querySelector<HTMLElement>('[data-testid="marks-filter-all"]')?.click();
+    expect(document.querySelectorAll('[data-testid="mark-item"]')).toHaveLength(3);
+  });
 });

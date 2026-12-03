@@ -756,6 +756,14 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  function recolorMark(markId: string, color: HighlightColor): void {
+    const mark = store.getState().marks.find((m) => m.id === markId);
+    if (mark === undefined) return;
+    const nextType = mark.type === 'underline' || mark.type === 'strike' ? 'highlight' : mark.type;
+    if (mark.type === nextType && mark.color === color) return;
+    updateMarkRecord({ ...mark, type: nextType, color });
+  }
+
   function addSelectionMark(parts: readonly SelectionPart[], type: MarkType, color: HighlightColor | null): void {
     addMarks(createMarksFromParts(parts, type, color, null));
   }
@@ -1537,6 +1545,7 @@ async function bootstrap(): Promise<void> {
     openNoteForSelection,
     openNoteForMark,
     removeMark,
+    recolorMark,
     openMarks,
     copyText: copyToClipboard,
     lookupWord,

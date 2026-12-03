@@ -92,9 +92,9 @@
   z-index: var(--z-dock);
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   height: 52px;
-  padding: 0 var(--sp-3) 0 var(--sp-4);
+  padding: 0 var(--sp-2) 0 var(--sp-4);
   border-radius: var(--r-xl);
   transition: transform var(--motion-transform-dur) var(--ease-standard);
   will-change: transform;
@@ -112,24 +112,27 @@
   font-size: 11.5px;
   letter-spacing: 0.02em;
   color: var(--ink-faint);
+  white-space: nowrap;
 }
 
 .reader-dock__progress {
-  max-width: 132px;
+  max-width: 112px;
 }
 
 .reader-dock__actions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  flex: 0 0 auto;
 }
 
 .reader-dock__btn {
+  position: relative;
   appearance: none;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 36px;
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
@@ -137,6 +140,25 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: transform var(--motion-transform-dur) var(--ease-out), color var(--motion-fade-dur) var(--ease-out);
+}
+
+.reader-dock__badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .reader-dock__btn:active {
@@ -451,12 +473,17 @@
   box-sizing: border-box;
   padding: 0.6em 0.95em;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
   max-width: 32em;
   white-space: normal;
   overflow-wrap: break-word;
   border-bottom: var(--hairline-width) solid var(--rule);
   border-right: var(--hairline-width) solid color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.tableview .katex {
+  letter-spacing: 0;
+  font-size: 1.02em;
 }
 
 .tableview__head-table th:last-child,

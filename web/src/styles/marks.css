@@ -72,6 +72,69 @@
   display: none;
 }
 
+.sel-toolbar--card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  max-width: min(320px, calc(100vw - 16px));
+}
+
+.sel-toolbar__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sel-toolbar__row::-webkit-scrollbar {
+  display: none;
+}
+
+.sel-toolbar__note {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px 5px;
+  border: 0;
+  border-bottom: var(--hairline-width) solid var(--bar-dark-edge);
+  background: transparent;
+  color: var(--on-bar-dark);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sel-toolbar__note-tag {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--on-bar-dark);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+
+.sel-toolbar__note-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+
+.sel-toolbar__btn.is-active .sel-toolbar__dot {
+  box-shadow: 0 0 0 2px var(--on-bar-dark);
+  transform: scale(1.08);
+}
+
 .sel-toolbar--hidden {
   animation: none;
   opacity: 0;
@@ -204,6 +267,41 @@
 
 /* ── 批注列表 ────────────────────────────────────── */
 
+.marks-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 var(--sp-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.marks-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.marks-filter {
+  appearance: none;
+  flex: 0 0 auto;
+  padding: 4px 11px;
+  border: var(--hairline-width) solid var(--rule);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.marks-filter[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .marks-list {
   display: flex;
   flex-direction: column;
@@ -259,6 +357,26 @@
 
 .mark-badge--highlight {
   background: color-mix(in srgb, var(--mark-yellow) 55%, transparent);
+  color: var(--ink);
+}
+
+.mark-badge--yellow {
+  background: color-mix(in srgb, var(--mark-yellow) 65%, transparent);
+  color: var(--ink);
+}
+
+.mark-badge--green {
+  background: color-mix(in srgb, var(--mark-green) 65%, transparent);
+  color: var(--ink);
+}
+
+.mark-badge--blue {
+  background: color-mix(in srgb, var(--mark-blue) 65%, transparent);
+  color: var(--ink);
+}
+
+.mark-badge--pink {
+  background: color-mix(in srgb, var(--mark-pink) 65%, transparent);
   color: var(--ink);
 }
 

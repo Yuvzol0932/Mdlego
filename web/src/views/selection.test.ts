@@ -7,12 +7,14 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderMarkdown } from '../core/markdown';
 import {
   bindTextSelection,
   hideSelectionToolbar,
   longPressRangeInText,
   makeOrderedRange,
   rangeToParts,
+  showMarkActions,
   wordRangeInText,
 } from './selection';
 
@@ -225,6 +227,111 @@ describe('通用长按选区（支持中文、英文及其他语言）', () => {
       binding.destroy();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('公式与嵌套列表选区优化', () => {
+  it('嵌套列表子项内划词只归属最内层子块，不重复命中父 li', () => {
+    const md = '- 外层列表\n  - 内层子项重点内容';
+    const rendered = renderMarkdown(md);
+    const article = document.querySelector<HTMLElement>('[data-testid="article"]') as HTMLElement;
+    article.innerHTML = rendered.html;
+
+    const childLi = article.querySelectorAll<HTMLElement>('li[data-bid]')[1] as HTMLElement;
+    const textNode = childLi.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, textNode.data.length);
+
+    const parts = rangeToParts(article, range);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]?.bid).toBe(childLi.getAttribute('data-bid'));
+    expect(parts[0]?.quote).toBe('内层子项重点内容');
+  });
+
+  it('长按行内公式直接选中整个公式并带出 data-math-text 纯文本', () => {
+    vi.useFakeTimers();
+    const rendered = renderMarkdown('已知函数 $F(x) = \\ln x$ 单调递增。');
+    const article = document.querySelector<HTMLElement>('[data-testid="article"]') as HTMLElement;
+    article.innerHTML = rendered.html;
+    const mathSpan = article.querySelector<HTMLElement>('.md-math--inline') as HTMLElement;
+    const walker = document.createTreeWalker(mathSpan, NodeFilter.SHOW_TEXT);
+    const innerText = walker.nextNode() as Text;
+    expect(innerText).not.toBeNull();
+
+    const onCopy = vi.fn();
+    const binding = bindTextSelection(article, {
+      blockTexts: () => rendered.blockTexts,
+      onMark: () => undefined,
+      onNote: () => undefined,
+      onLookup: () => undefined,
+      onCopy,
+      onMarkTap: () => undefined,
+      isReanchorPending: () => false,
+      onReanchor: () => undefined,
+      lookupEnabled: () => false,
+    });
+
+    const proto = Range.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+    const hadRect = typeof proto.getBoundingClientRect === 'function';
+    if (!hadRect) {
+      proto.getBoundingClientRect = () =>
+        ({ left: 20, top: 120, right: 100, bottom: 140, width: 80, height: 20 } as DOMRect);
+    }
+    const doc = document as unknown as { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const prevCaretFn = doc.caretRangeFromPoint;
+    doc.caretRangeFromPoint = (): Range | null => {
+      const r = document.createRange();
+      r.setStart(innerText, 0);
+      r.collapse(true);
+      return r;
+    };
+
+    try {
+      article.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 130 }),
+      );
+      vi.advanceTimersByTime(400);
+      article.dispatchEvent(
+        new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 130 }),
+      );
+
+      const copyBtn = document.querySelector<HTMLElement>('[data-testid="mark-copy"]') as HTMLElement;
+      expect(copyBtn).not.toBeNull();
+      copyBtn.click();
+      expect(onCopy).toHaveBeenCalledWith('F(x) = ln x');
+    } finally {
+      if (prevCaretFn === undefined) delete doc.caretRangeFromPoint;
+      else doc.caretRangeFromPoint = prevCaretFn;
+      if (!hadRect) delete proto.getBoundingClientRect;
+      hideSelectionToolbar();
+      binding.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('showMarkActions 支持批注摘要预览与一键换色', () => {
+    const onEditNote = vi.fn();
+    const onRecolor = vi.fn();
+    showMarkActions(
+      { left: 20, top: 120, right: 120, bottom: 140, width: 100, height: 20 } as DOMRect,
+      {
+        quote: '密度规范性',
+        note: '积分限先取交集',
+        color: 'yellow',
+        onRecolor,
+        onDelete: () => undefined,
+        onEditNote,
+        onCopy: () => undefined,
+      },
+    );
+
+    const preview = document.querySelector<HTMLElement>('[data-testid="mark-note-preview"]');
+    expect(preview?.textContent).toContain('积分限先取交集');
+
+    document.querySelector<HTMLElement>('[data-testid="mark-color-green"]')?.click();
+    expect(onRecolor).toHaveBeenCalledWith('green');
+    hideSelectionToolbar();
   });
 });
 
@@ -468,5 +575,110 @@ describe('左右选区手柄与自由拖选', () => {
       binding.destroy();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('公式与嵌套列表选区优化', () => {
+  it('嵌套列表子项内划词只归属最内层子块，不重复命中父 li', () => {
+    const md = '- 外层列表\n  - 内层子项重点内容';
+    const rendered = renderMarkdown(md);
+    const article = document.querySelector<HTMLElement>('[data-testid="article"]') as HTMLElement;
+    article.innerHTML = rendered.html;
+
+    const childLi = article.querySelectorAll<HTMLElement>('li[data-bid]')[1] as HTMLElement;
+    const textNode = childLi.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, textNode.data.length);
+
+    const parts = rangeToParts(article, range);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]?.bid).toBe(childLi.getAttribute('data-bid'));
+    expect(parts[0]?.quote).toBe('内层子项重点内容');
+  });
+
+  it('长按行内公式直接选中整个公式并带出 data-math-text 纯文本', () => {
+    vi.useFakeTimers();
+    const rendered = renderMarkdown('已知函数 $F(x) = \\ln x$ 单调递增。');
+    const article = document.querySelector<HTMLElement>('[data-testid="article"]') as HTMLElement;
+    article.innerHTML = rendered.html;
+    const mathSpan = article.querySelector<HTMLElement>('.md-math--inline') as HTMLElement;
+    const walker = document.createTreeWalker(mathSpan, NodeFilter.SHOW_TEXT);
+    const innerText = walker.nextNode() as Text;
+    expect(innerText).not.toBeNull();
+
+    const onCopy = vi.fn();
+    const binding = bindTextSelection(article, {
+      blockTexts: () => rendered.blockTexts,
+      onMark: () => undefined,
+      onNote: () => undefined,
+      onLookup: () => undefined,
+      onCopy,
+      onMarkTap: () => undefined,
+      isReanchorPending: () => false,
+      onReanchor: () => undefined,
+      lookupEnabled: () => false,
+    });
+
+    const proto = Range.prototype as unknown as { getBoundingClientRect?: () => DOMRect };
+    const hadRect = typeof proto.getBoundingClientRect === 'function';
+    if (!hadRect) {
+      proto.getBoundingClientRect = () =>
+        ({ left: 20, top: 120, right: 100, bottom: 140, width: 80, height: 20 } as DOMRect);
+    }
+    const doc = document as unknown as { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+    const prevCaretFn = doc.caretRangeFromPoint;
+    doc.caretRangeFromPoint = (): Range | null => {
+      const r = document.createRange();
+      r.setStart(innerText, 0);
+      r.collapse(true);
+      return r;
+    };
+
+    try {
+      article.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 130 }),
+      );
+      vi.advanceTimersByTime(400);
+      article.dispatchEvent(
+        new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 130 }),
+      );
+
+      const copyBtn = document.querySelector<HTMLElement>('[data-testid="mark-copy"]') as HTMLElement;
+      expect(copyBtn).not.toBeNull();
+      copyBtn.click();
+      expect(onCopy).toHaveBeenCalledWith('F(x) = ln x');
+    } finally {
+      if (prevCaretFn === undefined) delete doc.caretRangeFromPoint;
+      else doc.caretRangeFromPoint = prevCaretFn;
+      if (!hadRect) delete proto.getBoundingClientRect;
+      hideSelectionToolbar();
+      binding.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('showMarkActions 支持批注摘要预览与一键换色', () => {
+    const onEditNote = vi.fn();
+    const onRecolor = vi.fn();
+    showMarkActions(
+      { left: 20, top: 120, right: 120, bottom: 140, width: 100, height: 20 } as DOMRect,
+      {
+        quote: '密度规范性',
+        note: '积分限先取交集',
+        color: 'yellow',
+        onRecolor,
+        onDelete: () => undefined,
+        onEditNote,
+        onCopy: () => undefined,
+      },
+    );
+
+    const preview = document.querySelector<HTMLElement>('[data-testid="mark-note-preview"]');
+    expect(preview?.textContent).toContain('积分限先取交集');
+
+    document.querySelector<HTMLElement>('[data-testid="mark-color-green"]')?.click();
+    expect(onRecolor).toHaveBeenCalledWith('green');
+    hideSelectionToolbar();
   });
 });

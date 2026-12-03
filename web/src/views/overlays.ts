@@ -60,7 +60,7 @@ export function renderTocDrawer(
           'data-testid': 'toc-item',
           'data-bid': entry.bid,
           'data-level': String(entry.level),
-          style: `padding-left: calc(var(--sp-4) + ${(entry.level - 1) * 28}px)`,
+          style: `padding-left: calc(var(--sp-4) + ${(entry.level - 1) * 14}px)`,
           onclick: () => onPick(entry.bid),
         }, el('span', { text: entry.text })),
       );

@@ -61,6 +61,8 @@ export interface ViewDeps {
   openNoteForMark: (markId: string) => void;
   /** 删除标注。 */
   removeMark: (markId: string) => void;
+  /** 修改标注颜色（下划线/删除线也可一键转为对应高亮色）。 */
+  recolorMark?: (markId: string, color: HighlightColor) => void;
   /** 打开批注列表面板。 */
   openMarks: () => void;
   /** 复制文本（剪贴板由 main 统一处理与提示）。 */

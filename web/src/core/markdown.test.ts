@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeHtml, extractTitle, renderMarkdown } from './markdown';
+import { escapeHtml, extractTitle, mathToPlainText, renderMarkdown } from './markdown';
 
 /** 从 HTML 中取出所有 data-bid 值，按出现顺序。 */
 function bids(html: string): string[] {
@@ -434,5 +434,47 @@ describe('renderMarkdown — 离线 LaTeX 公式渲染', () => {
     expect(html).toContain('<code>$\\rightarrow$</code>');
     expect(html).toContain('价格 $10 到 $20 之间');
     expect(html).not.toContain('class="katex"');
+  });
+
+  it('行内与块级公式携带 data-math-text 且与 blockTexts 同步', () => {
+    const src = '区间概率 $P\\{X=k\\}=\\dfrac{11}{36}$。\n\n$$\\int_a^b f(x)\\,\\mathrm{d}x = 1$$';
+    const { html, blockTexts } = renderMarkdown(src);
+    expect(html).toContain('data-math-text="P{X=k}=11/36"');
+    expect(html).toContain('data-math-text="∫_a^b f(x) dx = 1"');
+    const values = [...blockTexts.values()];
+    expect(values.some((v) => v.includes('P{X=k}=11/36'))).toBe(true);
+    expect(values.some((v) => v === '∫_a^b f(x) dx = 1')).toBe(true);
+  });
+});
+
+describe('renderMarkdown — 中文标点加粗与章节眉标优化', () => {
+  it('中文全角括号与引号贴邻 ** 时正常渲染为 strong', () => {
+    const src = [
+      '用**分段点左右极限相等（连续性）**补齐方程。',
+      '出现**“至少……”**优先算对立。',
+      '已知 **$F(x)$** 求 **$f(x)$**。',
+    ].join('\n\n');
+    const { html } = renderMarkdown(src);
+    expect(html).not.toContain('**');
+    expect(html).toContain('<strong>分段点左右极限相等（连续性）</strong>');
+    expect(html).toContain('<strong>“至少……”</strong>');
+    expect(html).toContain('<strong><span class="md-math');
+  });
+
+  it('一级标题章节眉标自动清理紧随的冒号分隔符', () => {
+    const { html, toc } = renderMarkdown('# 第二章：一维随机变量及其分布（一）');
+    expect(html).toContain('<span class="h1-eyebrow">第二章</span>');
+    expect(html).toContain('<span class="h1-text">一维随机变量及其分布（一）</span>');
+    expect(html).not.toContain('>：一维');
+    expect(toc[0]?.text).toBe('第二章：一维随机变量及其分布（一）');
+  });
+
+  it('mathToPlainText 正确净化常见概率论 LaTeX 公式', () => {
+    expect(mathToPlainText('P\\{X=k\\}')).toBe('P{X=k}');
+    expect(mathToPlainText('\\displaystyle\\int_a^b f(x)\\,\\mathrm{d}x')).toBe('∫_a^b f(x) dx');
+    expect(mathToPlainText('\\dfrac{2(6-k)+1}{36}')).toBe('(2(6-k)+1)/36');
+    expect(mathToPlainText('\\lim\\limits_{x\\to 0^-} F(x) \\implies C_2 = 0')).toBe('lim_x→ 0^- F(x) ⇒ C_2 = 0');
+    expect(mathToPlainText('\\begin{cases} 0, & x < 1 \\\\ 1, & x \\ge 1 \\end{cases}')).toBe('0, , x < 1 ； 1, , x ≥ 1');
+    expect(mathToPlainText('\\bar{A}')).toBe('A\u0304');
   });
 });

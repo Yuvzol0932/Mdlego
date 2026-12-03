@@ -96,7 +96,7 @@
 .toc__item[data-level='1'] { font-weight: 700; font-size: 0.96em; }
 .toc__item[data-level='2'] { font-weight: 600; font-size: 0.9em; }
 .toc__item[data-level='3'] { font-size: 0.86em; }
-.toc__item[data-level='4'],
+.toc__item[data-level='4'] { font-size: 0.83em; color: var(--ink-soft); }
 .toc__item[data-level='5'],
 .toc__item[data-level='6'] { font-size: 0.82em; color: var(--ink-faint); }
 

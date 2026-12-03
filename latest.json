@@ -1,30 +1,32 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.10",
-  "versionCode": 1021099,
-  "releasedAt": "2026-11-30",
+  "version": "1.2.11",
+  "versionCode": 1021199,
+  "releasedAt": "2026-12-03",
   "notes": [
-    "收紧「极简曜石」界面风格顶部名言区空白与间距，去除冗余切页轮播与无图风景标签",
-    "取消极简模式下重复出现的继续阅读轮播卡，并隐藏冗余分节标题行",
-    "「继续阅读」改为轻量化单行极简续读条（移除旧版棕色小封面），首屏完整展示 4 张文档卡片"
+    "修复中文标点及公式边界 **加粗** 失效与一级标题章节眉标残余冒号问题，完善公式纯文本净化（搜索/目录/批注预览无乱码）",
+    "重构含 LaTeX 公式与嵌套列表的批注锚点映射，解决公式段高亮错位与嵌套列表重复建标注，并支持长按公式整块选中",
+    "优化复习批注交互：点击正文已有标注可原地预览批注摘要并一键切换 4 色，批注列表支持按类型/颜色快速筛选",
+    "阅读底栏新增「目录」与带条数角标的「批注」一键直达入口，收紧目录抽屉深层级缩进",
+    "精调手机端复习排版：重置公式字距防畸变、块级公式防裁切横滚、考点/例题 H4 标题醒目化、表格竖屏自动换行可读"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.10",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.11",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.11/mdlego-1.2.11-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.11/mdlego-1.2.11-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.11/mdlego-1.2.11-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.10/mdlego-1.2.10-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.11/mdlego-1.2.11-android.apk"
     }
   ]
 }

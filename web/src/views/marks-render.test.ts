@@ -13,6 +13,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { renderMarkdown } from '../core/markdown';
+import { buildMark, relocateMarks } from '../core/marks';
 import { collapseWhitespace } from '../core/text';
 import type { Anchor, Mark } from '../core/types';
 import {
@@ -551,5 +553,67 @@ describe('markAtPoint — 命中', () => {
     stubCaret(text, 2);
 
     expect(markAtPoint(article, blockTexts, 10, 10)).toBeNull();
+  });
+});
+
+describe('含公式与嵌套列表的块索引同步与标注全链路', () => {
+  it('renderMarkdown 产出的 blockTexts 与 buildNormalizedIndex 逐块一致（含公式与嵌套列表）', () => {
+    const md = [
+      '- 外层条目 $X \\sim B(n, p)$ 尾部说明',
+      '  - 子条目：公式 $\\dfrac{1}{2}$ 后接**重点文字**',
+      '    $$p_k = \\frac{1}{36}$$',
+      '',
+      '由 $\\int_0^1 f(x)\\,\\mathrm{d}x = 1$ 得 $k=2$。',
+    ].join('\n');
+    const rendered = renderMarkdown(md);
+    const article = makeArticle(rendered.html);
+    const blocks = article.querySelectorAll<HTMLElement>('[data-bid]');
+    expect(blocks.length).toBe(rendered.blockCount);
+    for (const block of blocks) {
+      const bid = block.getAttribute('data-bid') ?? '';
+      expect(buildNormalizedIndex(block).text).toBe(rendered.blockTexts.get(bid));
+    }
+  });
+
+  it('跨越公式与公式后的高亮可正确重定位、绘制并坐标命中', () => {
+    const md = '由规范性 $\\int_0^1 f(x)\\,\\mathrm{d}x = 1$ 可得参数 $k=2$。';
+    const rendered = renderMarkdown(md);
+    const article = makeArticle(rendered.html);
+    const block = blockOf(article);
+    const bid = block.getAttribute('data-bid') ?? '';
+    const blockText = rendered.blockTexts.get(bid) ?? '';
+
+    const needle = '可得参数 k=2';
+    const start = blockText.indexOf(needle);
+    expect(start).toBeGreaterThan(-1);
+    const mark = buildMark({
+      id: 'm-math',
+      docId: 'd-1',
+      bid,
+      blockText,
+      start,
+      end: start + needle.length,
+      type: 'note',
+      color: 'yellow',
+      note: '必背步骤',
+      createdAt: 1,
+    });
+
+    const relocated = relocateMarks([mark], rendered.blockTexts);
+    expect(relocated.orphans).toHaveLength(0);
+
+    const { sink } = fakeSink();
+    const applied = applyMarkHighlights(article, rendered.blockTexts, relocated.marks, { sink });
+    expect(applied.orphanIds).toEqual([]);
+    expect(applied.applied).toBe(1);
+
+    // 点击公式内部的文本节点也能命中该条标注
+    const mathSpan = block.querySelector<HTMLElement>('.md-math--inline:nth-of-type(2)');
+    expect(mathSpan).not.toBeNull();
+    const walker = document.createTreeWalker(mathSpan as Node, NodeFilter.SHOW_TEXT);
+    const innerText = walker.nextNode();
+    expect(innerText).not.toBeNull();
+    stubCaret(innerText as Node, 0);
+    expect(markAtPoint(article, rendered.blockTexts, 10, 10)).toBe('m-math');
   });
 });
