@@ -50,7 +50,7 @@ const FOLLOW_RATIO = 0.55;
 const MAX_FOLLOW = 120;
 
 /** 手势起点落在这些容器里时不启动（它们自己要横向滚动）。 */
-const SCROLL_EXCLUSIONS = '.hero__track, pre, .table-wrap, .code-wrap';
+const SCROLL_EXCLUSIONS = '.hero__track, pre, .table-wrap, .code-wrap, .md-math--block';
 /** 表单控件上不启动，避免抢输入。 */
 const CONTROL_EXCLUSIONS = 'input, textarea, select, [contenteditable="true"]';
 

@@ -17,6 +17,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -27,6 +28,7 @@ body {
   line-height: var(--lh-body);
   -webkit-text-size-adjust: 100%;
   text-rendering: optimizeLegibility;
+  overscroll-behavior-x: none;
   overscroll-behavior-y: none;
   transition: background var(--motion-fade-dur) var(--ease-out),
     color var(--motion-fade-dur) var(--ease-out);
@@ -181,6 +183,7 @@ body {
   line-height: var(--lh-body);
   letter-spacing: var(--tracking-body);
   font-weight: 500;
+  overflow-x: clip;
   overflow-wrap: break-word;
   word-break: break-word;
 }

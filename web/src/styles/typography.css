@@ -333,10 +333,6 @@
   line-height: 1.65;
 }
 
-.article td .md-math {
-  white-space: nowrap;
-}
-
 /* 表头底色略深（比斑马纹再重一档），并保留 app.css 的墨色总表线 */
 .article thead th {
   background: color-mix(in srgb, var(--ink) 8%, var(--paper-raised));
@@ -469,7 +465,16 @@
 }
 
 .article .md-math--inline .katex {
-  white-space: nowrap;
+  white-space: normal;
+}
+
+/* 行内含分段函数/矩阵（\begin{cases}）时允许单独横滚，不撑破视口 */
+.article .md-math--inline:has(.mtable) {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  vertical-align: middle;
+  -webkit-overflow-scrolling: touch;
 }
 
 .article .md-math--block {
