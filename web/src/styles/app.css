@@ -127,7 +127,6 @@ body {
 .icon-btn:focus-visible,
 .btn:focus-visible,
 .stepper__btn:focus-visible,
-.segmented__item:focus-visible,
 .switch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -220,6 +219,7 @@ body {
 .article h5,
 .article h6 {
   font-family: var(--font-serif);
+  font-size: var(--fs-h4);
   line-height: var(--lh-tight);
   font-weight: 400;
   margin: 1.9em 0 0.62em;
@@ -240,12 +240,6 @@ body {
 
 .article h3 {
   font-size: var(--fs-h3);
-}
-
-.article h4,
-.article h5,
-.article h6 {
-  font-size: var(--fs-h4);
 }
 
 /*

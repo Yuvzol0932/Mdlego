@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.12",
-  "versionCode": 1021299,
-  "releasedAt": "2026-12-03",
+  "version": "1.2.13",
+  "versionCode": 1021399,
+  "releasedAt": "2026-12-06",
   "notes": [
-    "修复长行内 LaTeX 公式强制不换行导致整页横向溢出、滑动页面时整页像画布一样左右扯动的问题",
-    "为含分段函数/矩阵（cases）的行内公式补充局部横向滚动兜底，并在页面与正文级增加 overflow-x: clip 与 overscroll-behavior-x: none 护栏",
-    "将块级公式容器加入左缘滑动返回排除列表，避免横向滑动宽公式时误触发返回手势"
+    "清理 39 个历史排查与一次性截图脚本、313 份归档文档与旧截图，仓库体积缩减近 90%，零功能影响",
+    "移除 web/src 中未引用的死声明、冗余导出及重复 CSS 规则，保持 841 项单元测试与构建门禁全绿",
+    "规范打包产物布局校验脚本的临时输出目录至 artifacts/，避免污染文档目录"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.12",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.12/mdlego-1.2.12-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.13",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.12/mdlego-1.2.12-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.12/mdlego-1.2.12-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.12/mdlego-1.2.12-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
     }
   ]
 }

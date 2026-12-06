@@ -31,12 +31,6 @@ export function readerPage(nav: NavState): Extract<Page, { kind: 'reader' }> | n
   return null;
 }
 
-/** 栈里的编辑页（至多一个）。 */
-export function editorPage(nav: NavState): Extract<Page, { kind: 'editor' }> | null {
-  for (const page of nav.pages) if (page.kind === 'editor') return page;
-  return null;
-}
-
 /** 还有可返回的东西吗？false 时调用方应退出应用。 */
 export function canGoBack(nav: NavState): boolean {
   return nav.layers.length > 0 || nav.pages.length > 1;

@@ -88,11 +88,6 @@ export function isNativeBackActive(): boolean {
   return nativeBridgeAvailable;
 }
 
-/** 测试用：重置桥接状态。 */
-export function resetNativeBackBridge(): void {
-  nativeBridgeAvailable = false;
-}
-
 /** 一次手势的生命周期阶段。 */
 export type BackPhase = 'start' | 'move' | 'commit' | 'cancel';
 

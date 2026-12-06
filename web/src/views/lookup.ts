@@ -28,9 +28,6 @@ const MOVE_TOLERANCE_PX = 12;
 /** 库外词提示的停留时间。 */
 const MISS_HINT_MS = 2000;
 
-/** 查词卡片根节点选择器（手势要能识别「这是卡片不是正文」）。 */
-const CARD_SELECTOR = '[data-testid="lookup-card"]';
-
 /** 词与弹层上沿之间至少留出的空隙（px）：贴着边看不清上下文。 */
 const WORD_MARGIN_PX = 12;
 
@@ -432,16 +429,6 @@ function textPositionAt(x: number, y: number): { node: Text; offset: number } | 
   return null;
 }
 
-/**
- * 被查词在屏幕上的矩形（lookup #6 用）。
- *
- * 长按路径可以直接拿到按下点；工具条路径拿到的是选区矩形。
- * 两者都算「用户此刻看着的那个词」，弹层不许把它盖住。
- */
-interface WordAnchor {
-  readonly rect: DOMRect;
-}
-
 /** 在坐标处取词并查。取不到合法英文词就完全静默。 */
 function triggerAt(article: HTMLElement, x: number, y: number): void {
   if (!article.isConnected) return;
@@ -523,68 +510,4 @@ async function performLookup(
   } else {
     mountMissHint(article, word);
   }
-}
-
-/** 这些地方长按不查词：链接、任务复选框、代码块、以及卡片自己。 */
-function isExcluded(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return true;
-  if (target.closest(CARD_SELECTOR) !== null) return true;
-  if (target.closest('a') !== null) return true;
-  if (target.closest('.task-box') !== null) return true;
-  if (target.closest('pre') !== null) return true;
-  return false;
-}
-
-/**
- * 给正文挂上长按查词。
- *
- * 三层避让系统选词菜单（方案 §5.1）：
- *   1. CSS：.article 关掉 user-select / -webkit-touch-callout（见 styles/dict.css）
- *   2. 事件：capture 阶段吞掉 contextmenu，部分 ROM 仍会弹 ActionMode
- *   3. 判定：自己算长按，不依赖系统默认行为
- */
-export function bindLongPress(article: HTMLElement): void {
-  article.addEventListener(
-    'contextmenu',
-    (event) => {
-      event.preventDefault();
-    },
-    { capture: true },
-  );
-
-  let timer: number | null = null;
-  let startX = 0;
-  let startY = 0;
-  let tracking = false;
-
-  const clear = (): void => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = null;
-    tracking = false;
-  };
-
-  article.addEventListener('pointerdown', (event) => {
-    // 鼠标只认左键；触摸与手写笔不限
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if (isExcluded(event.target)) return;
-
-    clear();
-    startX = event.clientX;
-    startY = event.clientY;
-    tracking = true;
-    // 刻意不对 pointerdown 做 preventDefault：一旦阻止默认行为，滚动就拖死了
-    timer = window.setTimeout(() => {
-      timer = null;
-      tracking = false;
-      triggerAt(article, startX, startY);
-    }, LONG_PRESS_MS);
-  });
-
-  article.addEventListener('pointermove', (event) => {
-    if (!tracking) return;
-    if (Math.hypot(event.clientX - startX, event.clientY - startY) > MOVE_TOLERANCE_PX) clear();
-  });
-
-  article.addEventListener('pointerup', clear);
-  article.addEventListener('pointercancel', clear);
 }

@@ -28,7 +28,6 @@ interface MdlegoNativePlugin {
   clearPendingUris(): Promise<void>;
   readDocuments(options: { uris: string[] }): Promise<{ files: NativeFile[] }>;
   pickFiles(): Promise<{ uris: string[]; cancelled: boolean }>;
-  statDocument(options: { uri: string }): Promise<{ exists: boolean; size: number; readable: boolean }>;
   writeDocument(options: { uri: string; base64: string }): Promise<{ ok: boolean }>;
   /**
    * 让状态栏/导航栏图标明暗跟随主题（lookup #5）。
@@ -196,18 +195,6 @@ export async function pickFiles(): Promise<NativeFile[]> {
     return readNativeFiles(picked.uris);
   }
   return pickBrowserFiles();
-}
-
-/** 检查原文件是否被外部改动（M6 用）。 */
-export async function statDocument(
-  uri: string,
-): Promise<{ exists: boolean; size: number; readable: boolean }> {
-  if (!isNative() || uri.length === 0) return { exists: false, size: -1, readable: false };
-  try {
-    return await Native.statDocument({ uri });
-  } catch {
-    return { exists: false, size: -1, readable: false };
-  }
 }
 
 /** 把编辑后的文本写回原文件（M6 用）。 */

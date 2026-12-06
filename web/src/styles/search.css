@@ -124,46 +124,6 @@
   gap: var(--sp-2);
 }
 
-.search-hit {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  width: 100%;
-  padding: var(--sp-3) var(--sp-4);
-  text-align: left;
-  border-radius: var(--r-card);
-  border: 0;
-  background: var(--paper-raised);
-  box-shadow: var(--card-edge);
-  color: var(--ink);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: transform var(--motion-transform-dur) var(--ease-out);
-}
-
-.search-hit:active {
-  transform: scale(0.98);
-}
-
-.search-hit__title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.search-hit__snippet {
-  font-family: var(--font-serif);
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--ink-soft);
-  /* 命中片段最多两行，别让列表被长段落撕开 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 /* ── 范围筛选与分组结果（阶段 E1）────────────────── */
 
 .search-page__scopes {
@@ -255,14 +215,18 @@
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
+  box-shadow: var(--card-edge);
   color: var(--ink-soft);
   font-size: 13px;
   line-height: 1.65;
   text-align: left;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--motion-transform-dur) var(--ease-out);
 }
 
 .search-hit:active {
+  transform: scale(0.98);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
 

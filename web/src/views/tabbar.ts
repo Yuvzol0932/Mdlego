@@ -85,8 +85,3 @@ export function renderTabBar(active: Tab, deps: ViewDeps): HTMLElement {
     plus,
   );
 }
-
-/** 当前页面栈栈底（一级 tab）是哪一个。页面用它决定高亮项。 */
-export function activeTabOf(tabs: readonly Tab[]): Tab {
-  return tabs[0] ?? 'shelf';
-}

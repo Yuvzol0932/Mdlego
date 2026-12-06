@@ -82,13 +82,11 @@
   --sp-7: 48px;
 
   /* ── 层级标尺（全应用唯一 z-index 来源） ──────── */
-  --z-sticky: 10;
   --z-dock: 35;
   --z-mask-under: 38;
   --z-mask-scrim: 39;
   --z-mask: 40;
   --z-mask-top: 45;
-  --z-sheet: 55;
   --z-modal: 60;
   --z-toast: 65;
   --z-top: 70;
@@ -166,8 +164,6 @@
   --motion-sheet-dur: var(--dur-slow);
   --motion-stagger: 40ms;
   --motion-highlight-dur: 1200ms;
-  /* 整页降级转场的位移距离（进入=从下方上移，返回=反向下落） */
-  --motion-page-shift: 24px;
 
   /*
    * keyframes 名也走令牌：simple 档统一换成纯淡入（motion.css 里定义 motion-fade-in），
@@ -426,5 +422,4 @@
   /* 全屏图片查看：几乎全黑的遮罩 + 浅色提示文字 */
   --scrim-strong: rgb(0 0 0 / 92%);
   --on-scrim-faint: rgb(255 255 255 / 55%);
-  --on-scrim: #fff;
 }

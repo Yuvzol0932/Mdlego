@@ -146,6 +146,3 @@ export function saveSettings(settings: Settings): void {
     // 存储不可用时静默失败：本会话内设置仍然生效，只是下次启动回到默认
   }
 }
-
-/** 导出给测试与调试用。 */
-export const __storageInternals = { STORAGE_KEY, SCHEMA_VERSION, typePrefsFromSettings };

@@ -185,5 +185,3 @@ export function buildDiagnosticsReport(base: {
 export function diagnosticsCount(): number {
   return entries.length;
 }
-
-export const DIAGNOSTICS_STORAGE_KEY = STORAGE_KEY;

@@ -207,6 +207,3 @@ export function subscribeToShares(onImport: (summary: ImportSummary) => void): (
 
   return () => { dispose?.(); };
 }
-
-/** 导出给测试用的工具。 */
-export const __importInternals = { toIncoming, existingHashes, sha256Hex };

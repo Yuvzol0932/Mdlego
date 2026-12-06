@@ -257,13 +257,3 @@ export function createCollectionSheet(
     },
   };
 }
-
-/** 收集选中文档的标签集合（供测试/诊断用，不参与渲染）。 */
-export function tagsForDocs(state: State, docIds: readonly string[]): readonly string[] {
-  const out = new Set<string>();
-  for (const doc of state.docs) {
-    if (!docIds.includes(doc.id)) continue;
-    for (const tag of tagsOf(doc)) out.add(tag);
-  }
-  return [...out];
-}

@@ -2,11 +2,6 @@
  * 纯文本工具。零 DOM、零副作用。
  */
 
-/** 把文本按换行切成行数组，保留空行。 */
-export function splitLines(text: string): string[] {
-  return text.split(/\r\n|\r|\n/);
-}
-
 /** 折叠多余空白，用于标题比较与搜索。 */
 export function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();

@@ -224,14 +224,6 @@ export async function getAllDocs(): Promise<Doc[]> {
   return asPromise(req);
 }
 
-/** 写入（新增或覆盖）一篇文档。 */
-export async function putDoc(doc: Doc): Promise<void> {
-  const db = await openDb();
-  const tx = db.transaction('docs', 'readwrite');
-  tx.objectStore('docs').put(doc);
-  await txDone(tx);
-}
-
 /** 批量写入文档（一个事务，避免逐条提交）。 */
 export async function putDocs(docs: readonly Doc[]): Promise<void> {
   if (docs.length === 0) return;
@@ -355,14 +347,5 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
   const db = await openDb();
   const tx = db.transaction('meta', 'readwrite');
   tx.objectStore('meta').put({ key, value });
-  await txDone(tx);
-}
-
-/** 仅供测试：清空全部业务表。 */
-export async function __clearAll(): Promise<void> {
-  const db = await openDb();
-  const names = ['docs', 'marks', 'tasks', 'meta', 'sessions'];
-  const tx = db.transaction(names, 'readwrite');
-  for (const name of names) tx.objectStore(name).clear();
   await txDone(tx);
 }

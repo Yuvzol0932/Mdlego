@@ -49,8 +49,6 @@ export interface MaskRect extends Rect {
   readonly radius: number;
 }
 
-const OPEN_MS = 300;
-const CLOSE_MS = 240;
 const SIMPLE_FADE_MS = 160;
 const FALLBACK_MS = 200;
 const LOW_END_FRAME_MS = 32;
@@ -919,7 +917,7 @@ export function runPageFade(level: MotionLevel, update: () => void): void {
   if (level === 'off') return;
   const el = document.querySelector<HTMLElement>('#app > .shell');
   if (el === null) return;
-  if (level === 'simple' || !supportsFull(level)) {
+  if (level === 'simple' || level !== 'full') {
     void fadeElement(el, 0, 1, SIMPLE_FADE_MS);
     return;
   }
@@ -929,18 +927,5 @@ export function runPageFade(level: MotionLevel, update: () => void): void {
   );
   anim.finished.catch(() => undefined);
 }
-
-function supportsFull(level: MotionLevel): boolean {
-  return level === 'full';
-}
-
-export const PAGE_MASK = {
-  openMs: OPEN_MS,
-  closeMs: CLOSE_MS,
-  simpleFadeMs: SIMPLE_FADE_MS,
-  fallbackMs: FALLBACK_MS,
-  lowEndFrameMs: LOW_END_FRAME_MS,
-  lowEndStreak: LOW_END_STREAK,
-} as const;
 
 export { clamp };

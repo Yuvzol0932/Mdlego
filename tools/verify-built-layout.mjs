@@ -17,7 +17,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const ROOT = resolve(import.meta.dirname, '..');
 const WWW = join(ROOT, 'www');
 const OUT = (process.argv.find((a) => a.startsWith('--out=')) ?? '--out=after').slice(6);
-const SHOTS = join(ROOT, 'docs', 'screenshots', 'transition-rc3', OUT);
+const SHOTS = join(ROOT, 'artifacts', 'built-layout', OUT);
 const PREVIEW_PORT = 4173;
 const CDP_PORT = 9452;
 const VIEWPORT = { width: 393, height: 873, deviceScaleFactor: 3, mobile: true };

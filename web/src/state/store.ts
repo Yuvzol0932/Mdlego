@@ -25,9 +25,6 @@ import type {
   Doc,
   Mark,
   NavState,
-  OverlayKind,
-  RenderResult,
-  SearchHit,
   Settings,
   State,
   StateAction,
@@ -281,19 +278,4 @@ export function selectCurrentMarks(state: State): readonly Mark[] {
 export function selectCurrentTasks(state: State): readonly TaskState[] {
   if (state.currentDocId === null) return [];
   return state.tasks.filter((t) => t.docId === state.currentDocId);
-}
-
-/** 取某篇文档的渲染结果（当前只有一篇处于渲染态）。 */
-export function selectRender(state: State): RenderResult | null {
-  return state.render;
-}
-
-/** 当前搜索结果。 */
-export function selectSearchHits(state: State): readonly SearchHit[] {
-  return state.searchResults;
-}
-
-/** 当前打开的面板。 */
-export function selectOverlay(state: State): OverlayKind {
-  return state.overlay;
 }

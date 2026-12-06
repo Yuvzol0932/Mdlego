@@ -224,15 +224,6 @@ export interface SelectionPart {
   readonly quote: string;
 }
 
-/** 一次用户选区解析后的结果，可能跨多个块。 */
-export interface SelectionInfo {
-  readonly parts: readonly SelectionPart[];
-  /** 全部选中文本（按文档顺序拼接，块间以 \n 连接）。 */
-  readonly text: string;
-  /** 选区包围盒（用于定位浮动工具条）。 */
-  readonly rect: { readonly top: number; readonly bottom: number; readonly left: number; readonly right: number };
-}
-
 // ─────────────────────────────────────────────
 // 任务清单
 // ─────────────────────────────────────────────
