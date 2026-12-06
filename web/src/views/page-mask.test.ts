@@ -295,6 +295,14 @@ describe('关闭与打开转场：封面克隆层与无缝交叉渐变', () => {
     expect(coverAnim?.keyframes[0]?.opacity).toBe('0');
     expect(coverAnim?.keyframes[coverAnim.keyframes.length - 1]?.opacity).toBe('1');
 
+    // 关闭方向快照层不得可交互；不动画 border-radius；不对阅读层做 opacity 动画
+    const readerLayer = mask?.querySelector<HTMLElement>('.page-mask__reader');
+    expect(readerLayer?.classList.contains('page-mask__reader--live')).toBe(false);
+    expect(waapi?.recorded.some((r) => r.keyframes.some((k) => 'borderRadius' in k))).toBe(false);
+    expect(
+      waapi?.recorded.some((r) => r.target === readerLayer && r.keyframes.some((k) => 'opacity' in k)),
+    ).toBe(false);
+
     // 收尾清理干净、原卡槽恢复可见
     settlePageTransition();
     expect(document.querySelector('[data-testid="page-mask"]')).toBeNull();
@@ -343,6 +351,14 @@ describe('关闭与打开转场：封面克隆层与无缝交叉渐变', () => {
     expect(coverAnim?.keyframes[0]?.opacity).toBe('1');
     expect(coverAnim?.keyframes[coverAnim.keyframes.length - 1]?.opacity).toBe('0');
     expect(document.documentElement.getAttribute('data-transitioning')).toBe('1');
+
+    // 打开方向阅读承载层必须可交互；不动画 border-radius；不对阅读层做 opacity 动画
+    const readerLayer = document.querySelector<HTMLElement>('.page-mask__reader');
+    expect(readerLayer?.classList.contains('page-mask__reader--live')).toBe(true);
+    expect(waapi?.recorded.some((r) => r.keyframes.some((k) => 'borderRadius' in k))).toBe(false);
+    expect(
+      waapi?.recorded.some((r) => r.target === readerLayer && r.keyframes.some((k) => 'opacity' in k)),
+    ).toBe(false);
 
     settlePageTransition();
     expect(document.querySelector('[data-testid="page-mask"]')).toBeNull();

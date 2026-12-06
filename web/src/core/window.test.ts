@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  FIRST_WINDOW_BLOCKS,
   HEAD_BATCH_BLOCKS,
   WINDOW_SIZE,
   LEAD_BLOCKS,
@@ -43,6 +44,8 @@ describe('findBlockIndex', () => {
 
 describe('computeBlockWindow：锚点窗口边界', () => {
   it('无锚点 → 从文档开头取窗口', () => {
+    expect(FIRST_WINDOW_BLOCKS).toBe(24);
+    expect(FIRST_WINDOW_BLOCKS).toBeLessThan(WINDOW_SIZE);
     const w = computeBlockWindow(500, null, ids(500));
     expect(w.startIdx).toBe(0);
     expect(w.endIdx).toBe(WINDOW_SIZE);

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyUpgrade,
   DB_VERSION,
+  DELETE_DOC_STORES,
   STORE_SCHEMA,
   storesForVersion,
   type StoreSchema,
@@ -153,5 +154,12 @@ describe('applyUpgrade：按描述建表，只补缺失、不删不改已有仓�
 
     expect(created.map((store) => store.name)).toEqual(['tasks', 'meta', 'sessions']);
     expect(created.find((store) => store.name === 'tasks')?.keyPath).toEqual(['docId', 'bid', 'index']);
+  });
+});
+
+describe('deleteDoc 仓库边界', () => {
+  it('deleteDoc 只清理 docs/marks/tasks，刻意保留 sessions 统计历史', () => {
+    expect(DELETE_DOC_STORES).toEqual(['docs', 'marks', 'tasks']);
+    expect(DELETE_DOC_STORES).not.toContain('sessions');
   });
 });

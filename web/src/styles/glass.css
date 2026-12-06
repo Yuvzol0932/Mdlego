@@ -15,7 +15,7 @@
 /*
  * 基础（= 纯色）：任何环境下都成立，是降级的落点。
  * .glass 是「悬浮件」：自带描边与大范围柔影。
- * .appbar / .reader-bar 是吸顶/吸底条，描边与定位在 app.css / library.css 里，这里只管底色。
+ * .appbar / .reader-dock 是吸顶/吸底条，描边与定位在 app.css / library.css 里，这里只管底色。
  */
 .glass {
   position: relative;
@@ -40,12 +40,10 @@
 /* 柔和半透明 / 玻璃：半透明底（玻璃再叠模糊） */
 [data-material='soft'] .glass,
 [data-material='soft'] .appbar,
-[data-material='soft'] .reader-bar,
 [data-material='soft'] .tabbar,
 [data-material='soft'] .menu-panel,
 [data-material='glass'] .glass,
 [data-material='glass'] .appbar,
-[data-material='glass'] .reader-bar,
 [data-material='glass'] .tabbar,
 [data-material='glass'] .menu-panel {
   background: var(--glass-bg);
@@ -55,7 +53,6 @@
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   [data-material='glass'] .glass,
   [data-material='glass'] .appbar,
-  [data-material='glass'] .reader-bar,
   [data-material='glass'] .tabbar,
   [data-material='glass'] .menu-panel {
     -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
@@ -68,7 +65,7 @@
  * 真机 900KB 文档滚动 p95 会被它拖到 30ms+；停手 150ms 后由 JS 移除 data-scrolling 恢复。
  * 只在滚动窗口内退成实色，静止时的玻璃观感不变。 */
 [data-material='glass'] .reader-page[data-scrolling='1'] .appbar,
-[data-material='glass'] .reader-page[data-scrolling='1'] .reader-bar {
+[data-material='glass'] .reader-page[data-scrolling='1'] .reader-dock {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--paper);
@@ -86,7 +83,6 @@
 /* 页面转场与预测式返回跟手期间临时关闭玻璃模糊，避免每帧重算全宽模糊掉帧 */
 [data-material='glass'][data-transitioning='1'] .glass,
 [data-material='glass'][data-transitioning='1'] .appbar,
-[data-material='glass'][data-transitioning='1'] .reader-bar,
 [data-material='glass'][data-transitioning='1'] .tabbar,
 [data-material='glass'][data-transitioning='1'] .menu-panel {
   -webkit-backdrop-filter: none;

@@ -31,7 +31,7 @@ import {
   diagnosticsCount,
   installDiagnostics,
   recordDiagnostic,
-} from './core/diagnostics';
+} from './data/diagnostics';
 import { renderMarkdownAsync, warmRenderWorker } from './core/render-async';
 import { effectiveMotion, pageDuration, type MotionLevel } from './core/motion';
 import { computeStats } from './core/stats';

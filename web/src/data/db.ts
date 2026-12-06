@@ -169,10 +169,16 @@ export function applyUpgrade(db: UpgradeDb, oldVersion: number, newVersion: numb
 // 打开数据库
 // ─────────────────────────────────────────────
 
+/** Shared cached database handle; callers must never close() it. */
+export type SharedDatabase = Omit<IDBDatabase, 'close'>;
+
+/** Stores cleared when deleting a book; sessions are intentionally preserved for reading stats. */
+export const DELETE_DOC_STORES = ['docs', 'marks', 'tasks'] as const;
+
 /** 打开（必要时创建/升级）数据库。多次调用复用同一个 Promise。 */
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-export function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<SharedDatabase> {
   if (dbPromise !== null) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
@@ -241,7 +247,7 @@ export async function putDocs(docs: readonly Doc[]): Promise<void> {
  */
 export async function deleteDoc(docId: string): Promise<void> {
   const db = await openDb();
-  const tx = db.transaction(['docs', 'marks', 'tasks'], 'readwrite');
+  const tx = db.transaction([...DELETE_DOC_STORES], 'readwrite');
   tx.objectStore('docs').delete(docId);
 
   const markIndex = tx.objectStore('marks').index('by_doc');

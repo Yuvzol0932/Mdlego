@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import indexHtml from '../../index.html?raw';
 import { resolveTheme, suggestMaterial, THEME_SCHEME, visualAttrs } from './theme';
 
 const base = { theme: 'system', accent: 'theme', material: 'glass', glassLevel: 2, motion: 'full' } as const;
@@ -25,6 +26,13 @@ describe('主题解析', () => {
   });
   it('每个主题都有明暗归属', () => {
     expect(Object.keys(THEME_SCHEME)).toHaveLength(12);
+  });
+
+  it('index.html 首帧内联 scheme 表与 THEME_SCHEME 完全同步', () => {
+    const match = /var scheme\s*=\s*(\{[\s\S]*?\});/.exec(indexHtml);
+    expect(match).not.toBeNull();
+    const parsed = new Function(`return (${match![1]});`)() as Record<string, string>;
+    expect(parsed).toEqual(THEME_SCHEME);
   });
 });
 

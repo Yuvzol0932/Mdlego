@@ -309,6 +309,11 @@ describe('renderMarkdown — data-bid 锚点', () => {
     expect(list.length).toBe(2);
     expect(list[0]).not.toBe(list[1]);
   });
+
+  it('容器标签（table/blockquote/ul/ol）不携带 data-bid', () => {
+    const { html } = renderMarkdown('> 引用\n\n- 列表\n\n1. 有序\n\n| A |\n| - |\n| 1 |');
+    expect(html).not.toMatch(/<(table|blockquote|ul|ol)\b[^>]*data-bid=/);
+  });
 });
 
 describe('renderMarkdown — 目录', () => {

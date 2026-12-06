@@ -3,9 +3,7 @@
  * 设计令牌单一来源检查。
  *
  * 颜色、字号、间距、圆角只允许定义在 tokens.css。
- * 其它 CSS 与 TS 文件中出现硬编码色值即违规。
- *
- * 规则见 docs/CONVENTIONS.md §5。
+ * 其它 CSS 与 TS 文件中出现硬编码色值即违规；backdrop-filter 只允许在 glass.css 且限定在 data-material='glass'。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -117,7 +115,7 @@ if (violations.length > 0) {
     console.error(`    ${v.message}`);
   }
   if (violations.length > 40) console.error(`  …另有 ${violations.length - 40} 处`);
-  console.error('\n  规则见 docs/CONVENTIONS.md §5\n');
+  console.error('\n  请将颜色定义在 web/src/styles/tokens*.css 并使用 var(--…)\n');
   process.exit(1);
 }
 

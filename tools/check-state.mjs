@@ -3,8 +3,6 @@
  * 状态可变性检查。
  *
  * 视图层与 UI 层不得直接给 state 字段赋值，所有变更必须走 dispatch(action)。
- *
- * 规则见 docs/CONVENTIONS.md §3。
  */
 import ts from 'typescript';
 import { readdirSync, statSync } from 'node:fs';
@@ -86,7 +84,7 @@ if (violations.length > 0) {
     console.error(`  ${v.file}:${v.line}`);
     console.error(`    ${v.message}\n`);
   }
-  console.error('  规则见 docs/CONVENTIONS.md §3\n');
+  console.error('  所有业务状态变更必须通过 dispatch(action) 进入 state/store.ts\n');
   process.exit(1);
 }
 

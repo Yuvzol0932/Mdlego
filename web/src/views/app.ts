@@ -8,7 +8,7 @@
  * 不再有「每次 dispatch 整树 replaceChildren」。
  */
 
-import { recordDiagnostic } from '../core/diagnostics';
+import { recordDiagnostic } from '../data/diagnostics';
 import { pageKey, topPage } from '../core/nav';
 import type { HighlightColor, MarkType, Page, RenderResult, SearchHit, SelectionPart, Settings, State, StateAction } from '../core/types';
 import { ensureSprite, type IconName } from './icons';

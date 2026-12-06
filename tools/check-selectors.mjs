@@ -4,8 +4,6 @@
  *
  * 视图层之外的代码不得用裸 CSS 选择器（querySelector('#…') / querySelector('.…')）找节点。
  * 统一改用 [data-testid="…"]，这样改样式/结构不会打断测试与逻辑。
- *
- * 规则见 docs/CONVENTIONS.md §4。
  */
 import ts from 'typescript';
 import { readdirSync, statSync } from 'node:fs';
@@ -80,7 +78,7 @@ if (violations.length > 0) {
     console.error(`  ${v.file}:${v.line}`);
     console.error(`    ${v.message}`);
   }
-  console.error('\n  规则见 docs/CONVENTIONS.md §4\n');
+  console.error('\n  视图层之外请统一使用 [data-testid="…"] 选择器\n');
   process.exit(1);
 }
 
