@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.13",
-  "versionCode": 1021399,
+  "version": "1.2.14",
+  "versionCode": 1021499,
   "releasedAt": "2026-12-06",
   "notes": [
-    "清理 39 个历史排查与一次性截图脚本、313 份归档文档与旧截图，仓库体积缩减近 90%，零功能影响",
-    "移除 web/src 中未引用的死声明、冗余导出及重复 CSS 规则，保持 841 项单元测试与构建门禁全绿",
-    "规范打包产物布局校验脚本的临时输出目录至 artifacts/，避免污染文档目录"
+    "修复预测式手势返回首次边缘侧滑短暂跟手后自动回弹、持续按住拖拽无响应的问题（仅在路由/浮层真正变化时拆除手势层，并消除旧回弹动画竞态）",
+    "大幅优化书架与阅读页小窗打开/关闭形变动画流畅度：转场期临时暂停全宽玻璃模糊、取消整棵书架缩放重绘、首帧对齐启动动画并移除中途降级截断",
+    "退书视口快照升级为二分定位、新增最近文档渲染 LRU 缓存，并将阅读时间/批注/统计刷新延后至转场结束后执行"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.13",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.2.14",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.14/mdlego-1.2.14-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.14/mdlego-1.2.14-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.14/mdlego-1.2.14-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.13/mdlego-1.2.13-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.2.14/mdlego-1.2.14-android.apk"
     }
   ]
 }

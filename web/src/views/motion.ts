@@ -69,3 +69,17 @@ export function runThemeReveal(
   }
   void transition.finished.then(finish, finish);
 }
+
+const activeTransitions = new Set<'mask' | 'gesture'>();
+
+/**
+ * 标记页面转场或预测式返回跟手是否进行中：
+ * 期间临时关闭全宽玻璃 backdrop-filter，避免每帧重算模糊导致掉帧。
+ */
+export function setTransitioning(source: 'mask' | 'gesture', active: boolean): void {
+  if (typeof document === 'undefined') return;
+  if (active) activeTransitions.add(source);
+  else activeTransitions.delete(source);
+  if (activeTransitions.size > 0) document.documentElement.setAttribute('data-transitioning', '1');
+  else document.documentElement.removeAttribute('data-transitioning');
+}

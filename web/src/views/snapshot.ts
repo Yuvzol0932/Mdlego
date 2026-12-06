@@ -56,16 +56,60 @@ export function snapshotViewport(
   const top = -buffer;
   const bottom = viewportHeight + buffer;
 
-  for (const child of article.children) {
-    if (!(child instanceof HTMLElement)) continue;
-    const rect = child.getBoundingClientRect();
-    // 完全在缓冲窗口之外 → 不要
-    if (rect.bottom < top || rect.top > bottom) continue;
+  const children = article.children;
+  const pushIfVisible = (child: Element, rect: DOMRect): void => {
+    if (!(child instanceof HTMLElement)) return;
+    if (rect.bottom < top || rect.top > bottom) return;
     const clone = child.cloneNode(true) as HTMLElement;
     // 克隆体不参与交互与锚点索引：去掉 data-bid / id，避免与原文形成重复锚点，
     // 也让批注高亮/选区逻辑扫不到它（它只是画面）。
     stripIdentity(clone);
     blocks.push({ node: clone, top: rect.top, left: rect.left, width: rect.width });
+  };
+
+  let usedBinarySearch = false;
+  if (children.length >= 8) {
+    const firstRect = children[0]!.getBoundingClientRect();
+    const secondRect = children[1]!.getBoundingClientRect();
+    const midRect = children[children.length >> 1]!.getBoundingClientRect();
+    const lastRect = children[children.length - 1]!.getBoundingClientRect();
+    // 排除 jsdom 等全零布局环境，并校验垂直流式单调性
+    const hasLayout = lastRect.bottom > firstRect.top || lastRect.height > 0 || firstRect.height > 0;
+    const monotonic =
+      hasLayout &&
+      firstRect.bottom <= secondRect.bottom + 0.5 &&
+      secondRect.bottom <= midRect.bottom + 0.5 &&
+      midRect.bottom <= lastRect.bottom + 0.5;
+
+    if (monotonic) {
+      usedBinarySearch = true;
+      let lo = 0;
+      let hi = children.length - 1;
+      let startIdx = children.length;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const rect = children[mid]!.getBoundingClientRect();
+        if (rect.bottom >= top) {
+          startIdx = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      for (let i = startIdx; i < children.length; i += 1) {
+        const child = children[i]!;
+        const rect = child.getBoundingClientRect();
+        if (rect.top > bottom) break;
+        pushIfVisible(child, rect);
+      }
+    }
+  }
+
+  if (!usedBinarySearch) {
+    for (const child of children) {
+      if (!(child instanceof HTMLElement)) continue;
+      pushIfVisible(child, child.getBoundingClientRect());
+    }
   }
 
   return {

@@ -41,6 +41,7 @@
  */
 
 import { transformOf, type MorphState } from '../core/morph';
+import { setTransitioning } from './motion';
 import { buildSnapshotLayer, canSnapshot, snapshotViewport } from './snapshot';
 
 /** 形变层句柄。`end()` 幂等，可以安全地重复调用。 */
@@ -49,6 +50,8 @@ export interface GestureStage {
   readonly element: HTMLElement;
   /** 应用一帧矩阵（只动临时层自己）。 */
   apply(state: MorphState): void;
+  /** 直接更新压暗层透明度（避免每帧 DOM 兄弟查找）。 */
+  setScrimOpacity(opacity: number): void;
   /** 收尾：拆除所有临时层并还原真实页面的类名。幂等。 */
   end(): void;
   /** 是否已经收尾。 */
@@ -82,11 +85,12 @@ export function hasOpenGestureStage(): boolean {
 export function endGestureStage(): void {
   const stage = openStage;
   openStage = null;
-  if (stage === null) return;
   try {
-    stage.end();
+    stage?.end();
   } catch {
     /* 收尾本身不允许抛错，否则会把调用方（例如 visibilitychange）打断 */
+  } finally {
+    setTransitioning('gesture', false);
   }
 }
 
@@ -154,6 +158,7 @@ export function beginGestureStage(options: BeginGestureStageOptions): GestureSta
   page.classList.add(GESTURE_HIDDEN_CLASS);
 
   root.append(scrim, layer);
+  setTransitioning('gesture', true);
 
   let ended = false;
   const stage: GestureStage = {
@@ -170,10 +175,17 @@ export function beginGestureStage(options: BeginGestureStageOptions): GestureSta
       const r = Math.max(0, Math.round(state.radius * 10) / 10);
       layer.style.clipPath = `inset(0px 0px 0px 0px round ${r}px)`;
     },
+    setScrimOpacity(opacity: number): void {
+      if (ended) return;
+      scrim.style.opacity = String(opacity);
+    },
     end(): void {
       if (ended) return;
       ended = true;
-      if (openStage === stage) openStage = null;
+      if (openStage === stage) {
+        openStage = null;
+        setTransitioning('gesture', false);
+      }
       try {
         layer.remove();
       } catch { /* 已脱离文档 */ }

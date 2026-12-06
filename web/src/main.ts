@@ -44,6 +44,7 @@ import type {
   HighlightColor,
   Mark,
   MarkType,
+  NavState,
   ReadProgress,
   ReadingSession,
   RenderResult,
@@ -81,15 +82,16 @@ import {
   selectCurrentDoc,
   type Store,
 } from './state/store';
-import { canGoBack, topPage } from './core/nav';
+import { canGoBack, pageKey, topPage } from './core/nav';
 import { suggestMaterial, visualAttrs } from './core/theme';
 import { createAppHost, signaturePage, type AppHost, type ViewDeps } from './views/app';
 import { createLayerHost } from './views/layers';
 import { lookupWord as lookupWordInArticle, onLookupVisibility } from './views/lookup';
+import { hideSelectionToolbar } from './views/selection';
 import { enableEdgeBack } from './views/edge-back';
 import { runThemeReveal } from './views/motion';
 import {
-  hasHiddenMorphSlot,
+  isPageTransitionRunning,
   rectOfElement,
   runCloseMask,
   runOpenMask,
@@ -102,11 +104,12 @@ import {
   GESTURE_HIDDEN_CLASS,
   beginGestureStage,
   endGestureStage,
+  hasOpenGestureStage,
   type GestureStage,
 } from './views/gesture-stage';
 import { isNativeBackActive, mountBackGesture, setNativeBackBridge, type BackGestureController } from './views/back-gesture';
 import { shouldInterceptBack, type BackStack } from './core/back-gesture';
-import { FULL_STATE, FOLLOW_RADIUS_MAX, behindScale, lerpState, scrimOpacity, transformOf, type MorphState } from './core/morph';
+import { FULL_STATE, FOLLOW_RADIUS_MAX, scrimOpacity, transformOf, type MorphState } from './core/morph';
 import { MOVE_CANCEL_MS } from './views/back-gesture';
 import { setNativeBackIntercept } from './data/native';
 import { createReaderPage } from './views/reader';
@@ -520,6 +523,25 @@ async function bootstrap(): Promise<void> {
     };
   }
 
+  let pendingStatsRefresh = false;
+  let statsRefreshFallbackTimer: number | null = null;
+
+  function scheduleStatsRefresh(): void {
+    if (!isPageTransitionRunning()) {
+      void refreshStats();
+      return;
+    }
+    pendingStatsRefresh = true;
+    if (statsRefreshFallbackTimer !== null) window.clearTimeout(statsRefreshFallbackTimer);
+    statsRefreshFallbackTimer = window.setTimeout(() => {
+      statsRefreshFallbackTimer = null;
+      if (pendingStatsRefresh) {
+        pendingStatsRefresh = false;
+        void refreshStats();
+      }
+    }, 700);
+  }
+
   /** 结束当前会话并落库；少于 3 秒的打开不计入统计（误点不污染数据）。 */
   function finishSession(): void {
     if (session === null) return;
@@ -539,7 +561,7 @@ async function bootstrap(): Promise<void> {
       ms: Math.min(ms, 4 * 3_600_000),
     };
     void putSession(record)
-      .then(refreshStats)
+      .then(scheduleStatsRefresh)
       .catch((error: unknown) => console.warn('阅读会话写入失败', error));
   }
 
@@ -1691,6 +1713,8 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(() => requestAnimationFrame(step));
   }
 
+  let pendingLastReadDocId: string | null = null;
+
   /** 打开文档：渲染（Worker 优先，大文档不卡首帧）并恢复进度。 */
   function openDoc(docId: string): void {
     const state = store.getState();
@@ -1700,10 +1724,8 @@ async function bootstrap(): Promise<void> {
     // 统计从这里开始计时（切文档会先结掉上一篇）
     startSession(docId);
 
-    // 记录阅读时间并持久化
-    const updated: Doc = { ...doc, lastReadAt: Date.now() };
-    store.dispatch({ type: 'doc/updated', doc: updated });
-    void saveDoc(updated);
+    // 延后到转场结束再写 lastReadAt 并触发 store/IndexedDB，避免首帧期同步重绘书架与写盘抢帧
+    pendingLastReadDocId = docId;
 
     // 解析/渲染放 Worker：主线程只挂首屏分片，遮罩转场首帧不被 900KB 文档卡住
     void renderMarkdownAsync(doc.text)
@@ -1711,7 +1733,7 @@ async function bootstrap(): Promise<void> {
         // 渲染期间用户可能已经返回/切走：过期结果不能写进当前阅读页
         if (store.getState().currentDocId !== docId) return;
         store.dispatch({ type: 'reader/ready', render });
-        // 批注在正文分片全部挂完后再读：首次访问 blockTexts 要解析一万条块文本，
+        // 批注在正文分片全部挂完且转场结束后再读：首次访问 blockTexts 要解析一万条块文本，
         // 放在打开窗口/挂载中途都是 >50ms 长任务。
         let marksLoaded = false;
         let marksFallback = 0;
@@ -1722,9 +1744,17 @@ async function bootstrap(): Promise<void> {
           if (store.getState().currentDocId !== docId) return;
           void loadMarksForDoc(docId, render);
         };
+        const scheduleMarksAfterTransition = (): void => {
+          const el = mounted();
+          if (el !== null && isPageTransitionRunning()) {
+            el.addEventListener('mdlego:transition-end', loadMarks, { once: true });
+          } else {
+            loadMarks();
+          }
+        };
         const pageEl = mounted();
-        if (pageEl !== null && pageEl.getAttribute('data-article') === 'complete') loadMarks();
-        else if (pageEl !== null) pageEl.addEventListener('mdlego:article-complete', loadMarks, { once: true });
+        if (pageEl !== null && pageEl.getAttribute('data-article') === 'complete') scheduleMarksAfterTransition();
+        else if (pageEl !== null) pageEl.addEventListener('mdlego:article-complete', scheduleMarksAfterTransition, { once: true });
         // 兜底：极端情况下正文一直没挂完（用户立刻返回等），别让批注永远不出现
         marksFallback = window.setTimeout(loadMarks, 15000);
 
@@ -1816,6 +1846,14 @@ async function bootstrap(): Promise<void> {
   let backGesture: BackGestureController;
   /** 跟手期间临时压上的形变层句柄（生命周期由 gesture-stage.ts 管）。 */
   let gestureStage: GestureStage | null = null;
+  /** 若当前正在播放回弹动画，存下取消句柄，避免新手势起手时被旧回弹收尾拆掉。 */
+  let cancelRebound: (() => void) | null = null;
+
+  function cancelPendingRebound(): void {
+    const fn = cancelRebound;
+    cancelRebound = null;
+    fn?.();
+  }
 
   /** 当前退栈状态快照（供 core/back-gesture.ts 的纯函数决策）。 */
   function currentBackStack(): BackStack {
@@ -1855,8 +1893,10 @@ async function bootstrap(): Promise<void> {
    * runCloseMask 的 update() 切出来（那时才需要书架）。
    */
   function prepareCloseForGesture(): void {
-    // 任何残留转场先落地，避免两层叠在一起
+    // 先清理可能还在跑的旧回弹动画与残留转场，避免两层叠在一起或旧收尾拆掉新手势层
+    cancelPendingRebound();
     settlePageTransition();
+    hideSelectionToolbar();
     if (store.getState().currentDocId === null) {
       endGestureStage();
       return;
@@ -1878,14 +1918,12 @@ async function bootstrap(): Promise<void> {
     gestureStage.apply(state);
     // 压暗层：跟手越深越暗（用半径反推阻尼，与 core/morph 的公式同源）
     const damped = Math.max(0, Math.min(1, state.radius / FOLLOW_RADIUS_MAX));
-    const scrim = gestureStage.element.previousElementSibling;
-    if (scrim instanceof HTMLElement && scrim.classList.contains('page-mask-scrim')) {
-      scrim.style.opacity = String(scrimOpacity(damped, false));
-    }
+    gestureStage.setScrimOpacity(scrimOpacity(damped, false));
   }
 
   /** 跟手取消：从当前矩阵回弹到全屏，然后拆掉临时层。 */
   function reboundFromGesture(from: MorphState): void {
+    cancelPendingRebound();
     const stage = gestureStage;
     gestureStage = null;
     if (stage === null) {
@@ -1904,9 +1942,18 @@ async function bootstrap(): Promise<void> {
     // finished 永不 resolve，临时层就永远拆不掉（应用看起来卡死）。
     // 与「动画结束」赛跑一个超时，谁先到谁收尾。
     let settled = false;
+    const cancelThis = (): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try { anim.cancel(); } catch { /* 已结束 */ }
+      stage.end();
+    };
+    cancelRebound = cancelThis;
     const finish = (): void => {
       if (settled) return;
       settled = true;
+      if (cancelRebound === cancelThis) cancelRebound = null;
       window.clearTimeout(timer);
       stage.end();
       assertPageIntegrity();
@@ -1923,6 +1970,8 @@ async function bootstrap(): Promise<void> {
    * 「完整性检查」放在一起，作为最后一道防线。
    */
   function endGesture(): void {
+    cancelPendingRebound();
+    backGesture.cancel();
     gestureStage = null;
     endGestureStage();
     assertPageIntegrity();
@@ -1939,6 +1988,7 @@ async function bootstrap(): Promise<void> {
    * 也不能让用户停在白屏上。
    */
   function assertPageIntegrity(): void {
+    if (hasOpenGestureStage() || isPageTransitionRunning()) return;
     const pageEl = mounted();
     if (pageEl === null) return;
     const strayLayers = document.querySelectorAll(
@@ -1956,7 +2006,7 @@ async function bootstrap(): Promise<void> {
     hostRef?.update(store.getState());
   }
 
-  /** 转场收尾后通知页面（阅读页收到后挂载剩余正文）。 */
+  /** 转场收尾后通知页面（阅读页收到后挂载剩余正文，并执行延后的低优先级任务）。 */
   function notifyTransitionEnd(): void {
     if (pendingRestoreTop !== null) {
       const top = pendingRestoreTop;
@@ -1965,6 +2015,24 @@ async function bootstrap(): Promise<void> {
       window.dispatchEvent(new Event('scroll'));
     }
     mounted()?.dispatchEvent(new CustomEvent('mdlego:transition-end'));
+    if (pendingLastReadDocId !== null) {
+      const docId = pendingLastReadDocId;
+      pendingLastReadDocId = null;
+      const doc = store.getState().docs.find((d) => d.id === docId);
+      if (doc !== undefined) {
+        const updated: Doc = { ...doc, lastReadAt: Date.now() };
+        store.dispatch({ type: 'doc/updated', doc: updated });
+        void saveDoc(updated);
+      }
+    }
+    if (pendingStatsRefresh) {
+      pendingStatsRefresh = false;
+      if (statsRefreshFallbackTimer !== null) {
+        window.clearTimeout(statsRefreshFallbackTimer);
+        statsRefreshFallbackTimer = null;
+      }
+      void refreshStats();
+    }
   }
 
   /** 被点击的卡片矩形（网格/列表卡片，或「继续阅读」整卡）；用于遮罩起点。 */
@@ -2246,9 +2314,18 @@ async function bootstrap(): Promise<void> {
       }
     }
     if (chosen === null) return;
+    const percent = readPercent();
+    if (
+      doc.progress !== null &&
+      doc.progress.bid === chosen.bid &&
+      doc.progress.percent === percent &&
+      Math.abs(doc.progress.ratio - chosen.ratio) < 0.005
+    ) {
+      return;
+    }
     // 附带全文百分比：书架「继续阅读」卡要显示 68%，但 bid+ratio 只能还原位置、
     // 算不出整篇进度，所以在写进度时顺手记一个滚动百分比。
-    const updated: Doc = { ...doc, progress: { ...chosen, percent: readPercent() } };
+    const updated: Doc = { ...doc, progress: { ...chosen, percent } };
     store.dispatch({ type: 'doc/updated', doc: updated });
     void saveDoc(updated);
   }
@@ -2419,6 +2496,7 @@ async function bootstrap(): Promise<void> {
       // 注意这里**不**调 endGesture()：关闭转场（runCloseMask）自己会先
       // settlePageTransition()，而且它需要阅读页还处于「可见」状态去抓快照。
       // 手势层只负责把自己拆掉，页面可见性交回给关闭转场。
+      cancelPendingRebound();
       gestureStage = null;
       endGestureStage();
       pendingMorphState = backGesture.takePendingMorph();
@@ -2458,7 +2536,12 @@ async function bootstrap(): Promise<void> {
     return 0;
   }
 
+  function navSignature(nav: NavState): string {
+    return `${pageKey(topPage(nav))}|${nav.layers.length}`;
+  }
+
   let tableLayerActive = false;
+  let lastNavSig = navSignature(store.getState().nav);
 
   store.subscribe((state) => {
     const hasTable = state.nav.layers.includes('table');
@@ -2483,8 +2566,16 @@ async function bootstrap(): Promise<void> {
     // 路由/浮层变化时同步原生返回拦截开关：
     // 回到书架根页面且无浮层时必须注销，否则废掉系统退回桌面的原生动画。
     syncBackIntercept();
-    // 路由变了说明页面已经换过，手势层必须收掉（幂等，正常情况下是空操作）
-    endGestureStage();
+    // 只有路由或浮层真正变化时才拆除手势层，避免滚动记录进度（doc/updated）或
+    // 批注/统计加载把正在进行中的预测式返回跟手层误杀回弹。
+    const nextNavSig = navSignature(state.nav);
+    if (nextNavSig !== lastNavSig) {
+      lastNavSig = nextNavSig;
+      cancelPendingRebound();
+      backGesture.cancel();
+      gestureStage = null;
+      endGestureStage();
+    }
   });
 
   window.addEventListener('hashchange', () => {
@@ -2550,6 +2641,7 @@ async function bootstrap(): Promise<void> {
     if (scrollTimer !== null) window.clearTimeout(scrollTimer);
     scrollTimer = window.setTimeout(() => {
       if (tableLayerActive || restoringTableScroll) return;
+      if (backGesture.active || hasOpenGestureStage()) return;
       if (store.getState().currentDocId !== null) persistProgress();
     }, 400);
   }, { passive: true });

@@ -10,6 +10,7 @@ import type { RenderResult, TocEntry } from './types';
 import type { WorkerRenderReply, WorkerRenderRequest } from './render-worker';
 
 type Pending = {
+  readonly source: string;
   resolve: (render: RenderResult) => void;
   reject: (error: Error) => void;
 };
@@ -18,6 +19,19 @@ let worker: Worker | null = null;
 let workerBroken = false;
 let nextId = 1;
 const pending = new Map<number, Pending>();
+const RENDER_CACHE_MAX = 4;
+const RENDER_CACHE_MAX_CHARS = 2 * 1024 * 1024;
+const renderCache = new Map<string, NonNullable<WorkerRenderReply['payload']>>();
+
+function rememberRender(source: string, payload: NonNullable<WorkerRenderReply['payload']>): void {
+  if (source.length > RENDER_CACHE_MAX_CHARS) return;
+  if (renderCache.has(source)) renderCache.delete(source);
+  else if (renderCache.size >= RENDER_CACHE_MAX) {
+    const oldest = renderCache.keys().next().value;
+    if (oldest !== undefined) renderCache.delete(oldest);
+  }
+  renderCache.set(source, payload);
+}
 
 function rehydrate(payload: NonNullable<WorkerRenderReply['payload']>): RenderResult {
   const chunks = [...payload.htmlChunks];
@@ -78,8 +92,12 @@ function ensureWorker(): Worker | null {
       const waiter = pending.get(reply.id);
       if (waiter === undefined) return;
       pending.delete(reply.id);
-      if (reply.ok && reply.payload !== undefined) waiter.resolve(rehydrate(reply.payload));
-      else waiter.reject(new Error(reply.message ?? '渲染失败'));
+      if (reply.ok && reply.payload !== undefined) {
+        rememberRender(waiter.source, reply.payload);
+        waiter.resolve(rehydrate(reply.payload));
+      } else {
+        waiter.reject(new Error(reply.message ?? '渲染失败'));
+      }
     });
     worker.addEventListener('error', () => {
       // Worker 不可用（旧 WebView / 本地 file:// 限制）：停用它并让本次调用走同步
@@ -98,14 +116,20 @@ function ensureWorker(): Worker | null {
   }
 }
 
-/** 异步渲染（Worker 优先）；调用方需自行处理「返回时已切走文档」的竞态。 */
+/** 异步渲染（Worker 优先，带最近 4 篇 LRU 缓存）；调用方需自行处理「返回时已切走文档」的竞态。 */
 export function renderMarkdownAsync(source: string): Promise<RenderResult> {
+  const cached = renderCache.get(source);
+  if (cached !== undefined) {
+    renderCache.delete(source);
+    renderCache.set(source, cached);
+    return Promise.resolve(rehydrate(cached));
+  }
   const instance = ensureWorker();
   if (instance === null) return fallback(source);
   const id = nextId;
   nextId += 1;
   return new Promise<RenderResult>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    pending.set(id, { source, resolve, reject });
     const request: WorkerRenderRequest = { id, source };
     try {
       instance.postMessage(request);

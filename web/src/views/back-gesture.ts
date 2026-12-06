@@ -31,6 +31,8 @@ export interface BackGestureController {
   readonly active: boolean;
   /** 松手时要交给关闭转场的实时矩阵（commit 后读取一次）。 */
   takePendingMorph(): MorphState | null;
+  /** 静默重置当前跟手状态（路由变化等场景由外部主动取消，不触发 onCancel）。 */
+  cancel(): void;
   /** 卸载（移除全局接收器）。 */
   destroy(): void;
 }
@@ -150,6 +152,10 @@ export function mountBackGesture(options: BackGestureOptions): BackGestureContro
       const value = pendingMorph;
       pendingMorph = null;
       return value;
+    },
+    cancel(): void {
+      reset();
+      pendingMorph = null;
     },
     destroy(): void {
       reset();

@@ -15,20 +15,17 @@
 
 import { type MotionLevel } from '../core/motion';
 import {
-  BEHIND_SCALE_FROM,
-  BEHIND_SCALE_TO,
   FULL_STATE,
   MORPH,
   MORPH_EASING,
   clipPathForScale,
   fitToCard,
-  followState,
   openFade,
-  scrimOpacity,
   stateForCard,
   transformOf,
   type MorphState,
 } from '../core/morph';
+import { setTransitioning } from './motion';
 import {
   buildSnapshotLayer,
   canSnapshot,
@@ -51,10 +48,6 @@ export interface MaskRect extends Rect {
 
 const SIMPLE_FADE_MS = 160;
 const FALLBACK_MS = 200;
-const LOW_END_FRAME_MS = 32;
-const LOW_END_STREAK = 3;
-/** 低端机判定的时间窗口（ms）：只在开场的这几帧里判定，之后不再中途切模式。 */
-const WATCH_WINDOW_MS = 120;
 
 interface ActiveTransition {
   /** 立即定位到终态并清理（被打断/重复触发时用）。 */
@@ -85,8 +78,9 @@ export function settlePageTransition(): void {
   try {
     running?.finish();
   } finally {
-    // 兜底：绝不允许任何异常把卡片永久留在隐身态
+    // 兜底：绝不允许任何异常把卡片永久留在隐身态或锁住过渡标记
     clearMorphSlot();
+    setTransitioning('mask', false);
   }
 }
 
@@ -130,51 +124,26 @@ function announceScroll(): void {
   window.dispatchEvent(new Event('scroll'));
 }
 
-/** 低端机保护：连续 3 帧 > 32ms 就把本次动画降级为淡入。 */
 /**
- * 低端机自检：**只在动画开场的一小段时间里**判定，命中后本次动画整体降级。
- *
- * #C 第 7 条要求「模式在动画开始前决定，动画进行中不得中途切换」——
- * 原来这个探针整段动画都在跑，一旦中途连续三帧超时就当场把几何动画
- * cancel 掉改成淡入，用户看到的是「卡一帧然后画面跳变」，比全程掉帧更难受。
- *
- * 现在判定窗口限制在开场 `WATCH_WINDOW_MS` 内：这几帧本来就该是最卡的
- * （首屏挂载刚结束），能反映设备有没有余量；过了窗口就只看不判，
- * 让本次动画跑完。降级结果通过 `onSlow` 的返回值记录到下一次打开。
- *
- * @param onSlow 判定为低端机时的回调（本次动画立刻整体降级）
- * @param windowMs 判定窗口（默认 120ms，约 7 帧@60Hz）
+ * 把同一次转场的多条 WAAPI 动画对齐到同一个下一帧起点播放：
+ * 刚建完 DOM / 强制布局后的那一帧主线程还在提交图层，立即起跑会白白吃掉前 2–4 帧时间预算，
+ * 表现为一上来就跳帧；先 pause 再在单次 rAF 里统一 play，首帧零跳变。
  */
-function watchFrames(onSlow: () => void, windowMs = WATCH_WINDOW_MS): () => void {
-  let stop = false;
-  let last: number | null = null;
-  let startedAt: number | null = null;
-  let streak = 0;
-  const tick = (): void => {
-    if (stop) return;
-    const now = performance.now();
-    // 首帧仅作为计时锚点：不把触发动画前的同步 DOM 准备算进第一帧帧间隔
-    if (last === null || startedAt === null) {
-      last = now;
-      startedAt = now;
-      requestAnimationFrame(tick);
-      return;
+function syncStartAnimations(anims: readonly Animation[]): () => void {
+  if (typeof requestAnimationFrame !== 'function') return () => undefined;
+  for (const a of anims) {
+    try { a.pause(); } catch { /* mock 或已结束 */ }
+  }
+  let cancelled = false;
+  const rafId = requestAnimationFrame(() => {
+    if (cancelled) return;
+    for (const a of anims) {
+      try { a.play(); } catch { /* mock 或已结束 */ }
     }
-    const delta = now - last;
-    last = now;
-    streak = delta > LOW_END_FRAME_MS ? streak + 1 : 0;
-    if (streak >= LOW_END_STREAK && now - startedAt <= windowMs) {
-      stop = true;
-      onSlow();
-      return;
-    }
-    // 判定窗口已过：不再判，本次动画完整跑完
-    if (now - startedAt > windowMs) return;
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  });
   return () => {
-    stop = true;
+    cancelled = true;
+    cancelAnimationFrame(rafId);
   };
 }
 
@@ -192,8 +161,8 @@ function watchFrames(onSlow: () => void, windowMs = WATCH_WINDOW_MS): () => void
  * `a.finished` 500ms 后仍是 `running`，永不 resolve。
  *
  * 所以这里用「动画结束」与「超时」赛跑，谁先到谁收尾。超时取
- * `durationMs + 一帧余量`：正常环境永远不会走到超时分支，时间线冻结时
- * 也能保证导航一定完成。
+ * `durationMs + 180`（含 1 帧同步起跑余量）：正常环境永远不会走到超时分支，
+ * 时间线冻结时也能保证导航一定完成。
  */
 function settleAnimation(anim: Animation, durationMs: number, done: () => void): void {
   let settled = false;
@@ -203,7 +172,7 @@ function settleAnimation(anim: Animation, durationMs: number, done: () => void):
     window.clearTimeout(timer);
     done();
   };
-  const timer = window.setTimeout(finish, Math.max(0, durationMs) + 120);
+  const timer = window.setTimeout(finish, Math.max(0, durationMs) + 180);
   anim.finished.then(finish, finish);
 }
 
@@ -438,9 +407,11 @@ export function runOpenMask(options: OpenMaskOptions): void {
 
   const settled = (): void => {
     active = null;
+    setTransitioning('mask', false);
     options.onSettled?.();
   };
 
+  setTransitioning('mask', true);
   if (options.level === 'simple') {
     prev?.remove();
     fadeElement(next, 0, 1, SIMPLE_FADE_MS).then(settled, settled);
@@ -518,13 +489,14 @@ export function runOpenMask(options: OpenMaskOptions): void {
 
   let anim: Animation | null = null;
   const extraAnims: Animation[] = [];
-  let stopWatch: (() => void) | null = null;
+  let cancelSyncStart: (() => void) | null = null;
   let done = false;
 
   const cleanup = (restore: boolean): void => {
     if (done) return;
     done = true;
-    stopWatch?.();
+    cancelSyncStart?.();
+    cancelSyncStart = null;
     try { anim?.cancel(); } catch { /* 已结束 */ }
     for (const a of extraAnims) {
       try { a.cancel(); } catch { /* 已结束 */ }
@@ -533,6 +505,7 @@ export function runOpenMask(options: OpenMaskOptions): void {
     const maskScroll = readerLayer.scrollTop;
     // 收尾必须无条件清掉卡片槽位隐身与景深缩放，绝不允许异常导致书架永久隐身
     clearMorphSlot();
+    setTransitioning('mask', false);
     behind?.classList.remove('page-mask-behind');
     if (behind !== null) {
       if (behindStyle === null) behind.removeAttribute('style');
@@ -609,7 +582,7 @@ export function runOpenMask(options: OpenMaskOptions): void {
     { duration: MORPH.openMs, easing: MORPH_EASING, fill: 'both' },
   );
 
-  // 封面淡出 / 书架景深 / 压暗层：独立动画，各自跑在自己的时间轴上（收尾必 cancel，避免 fill:'both' 残留到复用的书架节点）
+  // 封面淡出 / 压暗层：独立合成层动画，不再对整棵旧书架 DOM 做 scale 重光栅化
   extraAnims.push(
     coverLayer.animate(
       [{ opacity: '1' }, { opacity: '0' }],
@@ -621,25 +594,8 @@ export function runOpenMask(options: OpenMaskOptions): void {
       fill: 'both',
     }),
   );
-  if (behind !== null) {
-    extraAnims.push(
-      behind.animate(
-        [{ transform: `scale(${BEHIND_SCALE_FROM})` }, { transform: `scale(${BEHIND_SCALE_TO})` }],
-        { duration: MORPH.openMs, easing: MORPH_EASING, fill: 'both' },
-      ),
-    );
-  }
 
-  stopWatch = watchFrames(() => {
-    // 低端机：放弃形变，直接全屏淡入（保住功能可用性）
-    try { anim?.cancel(); } catch { /* ignore */ }
-    stage.style.transform = 'none';
-    stage.style.clipPath = 'none';
-    coverLayer.style.opacity = '0';
-    readerLayer.style.opacity = '1';
-    fadeElement(stage, 0, 1, SIMPLE_FADE_MS).then(() => cleanup(true), () => cleanup(true));
-  });
-
+  cancelSyncStart = syncStartAnimations([anim, ...extraAnims]);
   settleAnimation(anim, MORPH.openMs, () => cleanup(true));
 }
 
@@ -654,6 +610,7 @@ export function runCloseMask(options: CloseMaskOptions): void {
 
   const settled = (): void => {
     active = null;
+    setTransitioning('mask', false);
     options.onSettled?.();
   };
 
@@ -663,6 +620,7 @@ export function runCloseMask(options: CloseMaskOptions): void {
     settled();
     return;
   }
+  setTransitioning('mask', true);
 
   // ── 严格单帧原子准备（转场改造 Step 2）────────────────────────
   //
@@ -741,22 +699,24 @@ export function runCloseMask(options: CloseMaskOptions): void {
   }
 
   let anim: Animation | null = null;
-  let stopWatch: (() => void) | null = null;
+  let cancelSyncStart: (() => void) | null = null;
   let done = false;
 
-  /** 关掉所有子动画（cleanup 与被低端机降级时调用）。 */
+  /** 关掉所有子动画。 */
   const extraAnims: Animation[] = [];
 
   const cleanup = (): void => {
     if (done) return;
     done = true;
-    stopWatch?.();
+    cancelSyncStart?.();
+    cancelSyncStart = null;
     try { anim?.cancel(); } catch { /* 已结束 */ }
     for (const a of extraAnims) {
       try { a.cancel(); } catch { /* 已结束 */ }
     }
     // 无条件恢复卡片可见性：绝不允许异常导致书架永久隐身
     clearMorphSlot();
+    setTransitioning('mask', false);
     shelfEl?.classList.remove('is-morph-returning');
     snapshotLayer?.remove();
     scrim.remove();
@@ -869,7 +829,7 @@ export function runCloseMask(options: CloseMaskOptions): void {
       { duration: MORPH.closeMs, easing: 'cubic-bezier(0.25, 0.1, 0.25, 1)', fill: 'both' },
     ),
   );
-  // 背景压暗淡出；底层书架从 0.95 浮起恢复 1
+  // 背景压暗淡出（不给整棵书架做 scale，避免每帧重光栅化整页并破坏底部 tabbar 的 fixed 定位）
   extraAnims.push(
     scrim.animate([{ opacity: '1' }, { opacity: '0' }], {
       duration: MORPH.closeMs,
@@ -879,34 +839,8 @@ export function runCloseMask(options: CloseMaskOptions): void {
   );
   // 记录到 dataset 供验收脚本断言（不影响渲染）
   layer.dataset['behind'] = shelfEl === null ? 'none' : '1';
-  if (shelfEl !== null) {
-    extraAnims.push(
-      shelfEl.animate(
-        [{ transform: `scale(${BEHIND_SCALE_TO})` }, { transform: `scale(${BEHIND_SCALE_FROM})` }],
-        { duration: MORPH.closeMs, easing: MORPH_EASING, fill: 'both' },
-      ),
-    );
-  } else {
-    // 拿不到书架节点时，把景深叠在压暗层上（视觉上等价：底图会「浮起」）
-    extraAnims.push(
-      scrim.animate(
-        [
-          { opacity: '1', transform: `scale(${BEHIND_SCALE_TO})` },
-          { opacity: '0', transform: `scale(${BEHIND_SCALE_FROM})` },
-        ],
-        { duration: MORPH.closeMs, easing: MORPH_EASING, fill: 'both' },
-      ),
-    );
-  }
 
-  stopWatch = watchFrames(() => {
-    // 低端机：直接落到终态，别让动画掉帧反而更难看
-    try { anim?.cancel(); } catch { /* ignore */ }
-    layer.style.transform = transformOf(to);
-    layer.style.opacity = '0';
-    cleanup();
-  });
-
+  cancelSyncStart = syncStartAnimations([anim, ...extraAnims]);
   settleAnimation(anim, MORPH.closeMs, cleanup);
 }
 

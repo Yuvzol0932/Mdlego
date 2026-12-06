@@ -82,3 +82,14 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* 页面转场与预测式返回跟手期间临时关闭玻璃模糊，避免每帧重算全宽模糊掉帧 */
+[data-material='glass'][data-transitioning='1'] .glass,
+[data-material='glass'][data-transitioning='1'] .appbar,
+[data-material='glass'][data-transitioning='1'] .reader-bar,
+[data-material='glass'][data-transitioning='1'] .tabbar,
+[data-material='glass'][data-transitioning='1'] .menu-panel {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--paper-raised);
+}

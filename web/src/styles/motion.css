@@ -125,6 +125,7 @@
    * 于是都声明；仍然只在转场期间有效（转场层用完即拆）。 */
   will-change: transform, clip-path;
   contain: strict;
+  backface-visibility: hidden;
 }
 
 .page-mask--closing {
@@ -214,6 +215,7 @@
    * 由 JS 在挂载真实页时加 `.page-mask__reader--live` 打开交互。 */
   pointer-events: none;
   background: var(--paper);
+  contain: layout style paint;
 }
 
 /* 书籍封面克隆层：铺满形变壳，随形变一起缩放 */
@@ -229,9 +231,9 @@
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  background-image: var(--noise), var(--cover-art, var(--cover-1));
-  background-size: var(--noise-size), cover;
-  background-repeat: repeat, no-repeat;
+  background-image: var(--cover-art, var(--cover-1));
+  background-size: cover;
+  background-repeat: no-repeat;
   will-change: opacity;
 }
 

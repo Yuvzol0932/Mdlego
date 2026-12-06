@@ -18,9 +18,10 @@
  *   4. 任何异常路径都必须能收尾（finally 语义）。
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MorphState } from '../core/morph';
-import { beginGestureStage, hasOpenGestureStage } from './gesture-stage';
+import { mountBackGesture } from './back-gesture';
+import { beginGestureStage, endGestureStage, hasOpenGestureStage } from './gesture-stage';
 
 /** 造一个「阅读页」：带 header / article，模拟真实结构。 */
 function makeReaderPage(): HTMLElement {
@@ -175,5 +176,53 @@ describe('手势形变层：收尾必须幂等且一定能执行', () => {
     expect(document.querySelectorAll('.page-mask')).toHaveLength(1);
     second?.end();
     expect(document.querySelectorAll('.page-mask')).toHaveLength(0);
+  });
+
+  it('跟手期间写入 data-transitioning="1"，结束及 setScrimOpacity 后干净清理', () => {
+    const page = makeReaderPage();
+    const stage = beginGestureStage({ page, viewport: () => VIEWPORT });
+    expect(stage).not.toBeNull();
+    expect(document.documentElement.getAttribute('data-transitioning')).toBe('1');
+
+    stage?.setScrimOpacity(0.55);
+    const scrim = document.querySelector<HTMLElement>('.page-mask-scrim');
+    expect(scrim?.style.opacity).toBe('0.55');
+    expect(page.getAttribute('style')).toBeNull();
+
+    endGestureStage();
+    expect(document.documentElement.hasAttribute('data-transitioning')).toBe(false);
+    expect(hasOpenGestureStage()).toBe(false);
+  });
+
+  it('back-gesture cancel() 静默复位 active 态且下一次 start/move 正常跟手', () => {
+    const onStart = vi.fn();
+    const onMove = vi.fn();
+    const onCancel = vi.fn();
+    const onCommit = vi.fn();
+    const ctrl = mountBackGesture({
+      getStack: () => ({ pageDepth: 2, layerDepth: 0, topIsReader: true }),
+      onStart,
+      onMove,
+      onCancel,
+      onCommit,
+      viewport: () => VIEWPORT,
+    });
+    const emit = (window as unknown as {
+      __mdlegoBackGesture: (k: string, p: number, x: number, y: number, e: number) => void;
+    }).__mdlegoBackGesture;
+
+    emit('start', 0, 10, 200, 0);
+    expect(ctrl.active).toBe(true);
+    ctrl.cancel();
+    expect(ctrl.active).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // 取消后的后续手势仍可正常 start → move
+    emit('start', 0, 10, 200, 0);
+    emit('move', 0.3, 80, 210, 0);
+    expect(ctrl.active).toBe(true);
+    expect(onStart).toHaveBeenCalledTimes(2);
+    expect(onMove).toHaveBeenCalledTimes(3);
+    ctrl.destroy();
   });
 });

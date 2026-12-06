@@ -17,6 +17,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { snapshotViewport } from './snapshot';
 import {
   clearMorphSlot,
   hasHiddenMorphSlot,
@@ -341,8 +342,34 @@ describe('关闭与打开转场：封面克隆层与无缝交叉渐变', () => {
     const coverAnim = waapi?.recorded.find((r) => r.target === coverLayer);
     expect(coverAnim?.keyframes[0]?.opacity).toBe('1');
     expect(coverAnim?.keyframes[coverAnim.keyframes.length - 1]?.opacity).toBe('0');
+    expect(document.documentElement.getAttribute('data-transitioning')).toBe('1');
 
     settlePageTransition();
     expect(document.querySelector('[data-testid="page-mask"]')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-transitioning')).toBe(false);
+  });
+
+  it('snapshotViewport 对单调长文档走二分窗口裁剪，仅克隆视口及缓冲内的块', () => {
+    const article = document.createElement('article');
+    for (let i = 0; i < 50; i += 1) {
+      const p = document.createElement('p');
+      p.setAttribute('data-bid', `b-${i}`);
+      p.textContent = `段落 ${i}`;
+      const top = i * 100 - 1500;
+      const bottom = top + 80;
+      p.getBoundingClientRect = () =>
+        ({ top, bottom, left: 16, right: 377, width: 361, height: 80, x: 16, y: top, toJSON: () => ({}) }) as DOMRect;
+      article.append(p);
+    }
+
+    const snap = snapshotViewport(article, 800, 100);
+    expect(snap.hasContent).toBe(true);
+    // 视口 -100 .. 900：i=15 (top=0, bottom=80) 到 i=24 (top=900, bottom=980)，i=14 (bottom=-20) 也在缓冲内
+    const texts = snap.blocks.map((b) => b.node.textContent);
+    expect(texts).toContain('段落 14');
+    expect(texts).toContain('段落 24');
+    expect(texts).not.toContain('段落 0');
+    expect(texts).not.toContain('段落 49');
+    expect(snap.blocks.length).toBeLessThan(15);
   });
 });
