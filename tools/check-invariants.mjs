@@ -2,13 +2,14 @@
 /**
  * 架构与动效不变量检查。
  *
- * 将原本写在文档里的硬约束转为可执行的静态检查：
+ * 将原本写在文档与评审经验里的硬约束转为可执行的静态检查：
  *   1. web/index.html 样式加载顺序（tokens → tokens-themes → ... → app → ... → typography → ... → motion 最后）
  *   2. app.css 必须包含 [hidden] { display: none !important; } 兜底
  *   3. 阅读/排版样式禁止使用 :first-of-type（首段缩进必须用 [data-lede]）
  *   4. 禁止 view-transition-name
- *   5. views/page-mask.ts 中对 .finished 的等待必须经过 settleAnimation（防 Android WebView 息屏挂死）
+ *   5. views/*.ts 中对 .finished 的等待必须经过超时兜底（settleAnimation / runThemeReveal）
  *   6. styles/*.css 禁止残留已废弃的旧类名（.doc-item/.fab/.reader-bar/.stepper/.segmented/.switch/.panel）
+ *   7. views/*.ts 中静态写出的 CSS 类名必须在 styles/*.css 有定义（防止死类名与无效状态样式）
  */
 import ts from 'typescript';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { join, relative, resolve } from 'node:path';
 const ROOT = resolve(import.meta.dirname, '..');
 const INDEX_HTML = join(ROOT, 'web', 'index.html');
 const STYLES_DIR = join(ROOT, 'web', 'src', 'styles');
-const PAGE_MASK = join(ROOT, 'web', 'src', 'views', 'page-mask.ts');
+const VIEWS_DIR = join(ROOT, 'web', 'src', 'views');
 
 const violations = [];
 
@@ -31,7 +32,6 @@ function stripCssComments(text) {
     out += chunk;
     const close = text.indexOf('*/', open + 2);
     if (close < 0) break;
-    // Preserve newlines so line numbers remain accurate
     const comment = text.slice(open, close + 2);
     out += comment.replace(/[^\r\n]/g, ' ');
     i = close + 2;
@@ -74,7 +74,8 @@ function stripCssComments(text) {
   }
 }
 
-// 2, 3, 4, 6. CSS checks across web/src/styles/*.css
+// 2, 3, 4, 6. CSS checks across web/src/styles/*.css + collect defined CSS classes
+const definedCssClasses = new Set();
 {
   const cssFiles = readdirSync(STYLES_DIR).filter((f) => f.endsWith('.css')).sort();
   const NO_FIRST_OF_TYPE = new Set(['app.css', 'typography.css', 'reader-shell.css']);
@@ -85,6 +86,10 @@ function stripCssComments(text) {
     const raw = readFileSync(full, 'utf8');
     const code = stripCssComments(raw);
     const rel = relative(ROOT, full).replace(/\\/g, '/');
+
+    for (const m of code.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g)) {
+      definedCssClasses.add(m[1]);
+    }
 
     if (file === 'app.css') {
       if (!/\[hidden\]\s*\{[^}]*display\s*:\s*none\s*!important/s.test(code)) {
@@ -123,52 +128,119 @@ function stripCssComments(text) {
   }
 }
 
-// 4 & 5. page-mask.ts checks (no view-transition-name, no unguarded .finished)
+// 4, 5, 7. AST checks across all non-test web/src/views/*.ts
 {
-  const raw = readFileSync(PAGE_MASK, 'utf8');
-  const rel = relative(ROOT, PAGE_MASK).replace(/\\/g, '/');
-  const source = ts.createSourceFile(PAGE_MASK, raw, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+  const viewFiles = readdirSync(VIEWS_DIR)
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+    .sort();
 
-  const visit = (node, fnName) => {
-    if (
-      (ts.isStringLiteral(node) ||
-        ts.isNoSubstitutionTemplateLiteral(node) ||
-        ts.isTemplateHead(node) ||
-        ts.isTemplateMiddle(node) ||
-        ts.isTemplateTail(node)) &&
-      node.text.includes('view-transition-name')
-    ) {
-      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      violations.push({ file: rel, line: line + 1, message: 'page-mask.ts 不得引用 view-transition-name' });
-    }
+  // Existing legacy/structural-only classes without CSS rules (do not grow this list)
+  const ALLOWED_UNSTYLED_CLASSES = new Set([
+    'editor-status',
+    'reader-dock__btn--marks',
+    'settings-row__group',
+  ]);
 
-    let nextFn = fnName;
-    if (ts.isFunctionDeclaration(node) && node.name) {
-      nextFn = node.name.text;
-    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isFunctionLike(node.initializer)) {
-      nextFn = node.name.text;
-    }
-
-    if (ts.isPropertyAccessExpression(node) && node.name.text === 'finished') {
-      const parent = node.parent;
-      const isCatchOnly =
-        ts.isPropertyAccessExpression(parent) &&
-        parent.name.text === 'catch' &&
-        nextFn === 'runPageFade';
-      if (nextFn !== 'settleAnimation' && !isCatchOnly) {
+  const checkClassString = (clsStr, source, node, rel) => {
+    for (const cls of clsStr.split(/\s+/).filter(Boolean)) {
+      if (ALLOWED_UNSTYLED_CLASSES.has(cls)) continue;
+      if (!definedCssClasses.has(cls)) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         violations.push({
           file: rel,
           line: line + 1,
-          message: `在 ${nextFn ?? '<top>'} 中直接消费 .finished；必须经过 settleAnimation() 竞速超时兜底`,
+          message: `视图中使用了未在 styles/*.css 定义的死类名 ".${cls}"`,
         });
       }
     }
-
-    ts.forEachChild(node, (child) => visit(child, nextFn));
   };
 
-  visit(source, null);
+  for (const file of viewFiles) {
+    const full = join(VIEWS_DIR, file);
+    const raw = readFileSync(full, 'utf8');
+    const rel = relative(ROOT, full).replace(/\\/g, '/');
+    const source = ts.createSourceFile(full, raw, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
+
+    const visit = (node, fnName) => {
+      // Ban view-transition-name string literals
+      if (
+        (ts.isStringLiteral(node) ||
+          ts.isNoSubstitutionTemplateLiteral(node) ||
+          ts.isTemplateHead(node) ||
+          ts.isTemplateMiddle(node) ||
+          ts.isTemplateTail(node)) &&
+        node.text.includes('view-transition-name')
+      ) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        violations.push({ file: rel, line: line + 1, message: `${file} 不得引用 view-transition-name` });
+      }
+
+      let nextFn = fnName;
+      if (ts.isFunctionDeclaration(node) && node.name) {
+        nextFn = node.name.text;
+      } else if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        ts.isFunctionLike(node.initializer)
+      ) {
+        nextFn = node.name.text;
+      }
+
+      // Guard .finished across all views/*.ts
+      if (ts.isPropertyAccessExpression(node) && node.name.text === 'finished') {
+        const parent = node.parent;
+        const isCatchOnly = ts.isPropertyAccessExpression(parent) && parent.name.text === 'catch';
+        const isAllowedTimedFn =
+          (file === 'page-mask.ts' && nextFn === 'settleAnimation') ||
+          (file === 'motion.ts' && nextFn === 'runThemeReveal');
+        if (!isAllowedTimedFn && !isCatchOnly) {
+          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+          violations.push({
+            file: rel,
+            line: line + 1,
+            message: `在 ${nextFn ?? '<top>'} 中直接消费 .finished；必须经过超时兜底（settleAnimation / runThemeReveal）`,
+          });
+        }
+      }
+
+      // Catch unstyled static class literals in el({ class: '...' }), el.className = '...', classList.add/toggle('...')
+      if (ts.isPropertyAssignment(node)) {
+        const key = ts.isIdentifier(node.name)
+          ? node.name.text
+          : ts.isStringLiteral(node.name)
+            ? node.name.text
+            : null;
+        if ((key === 'class' || key === 'className') && ts.isStringLiteral(node.initializer)) {
+          checkClassString(node.initializer.text, source, node.initializer, rel);
+        }
+      } else if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(node.left) &&
+        node.left.name.text === 'className' &&
+        ts.isStringLiteral(node.right)
+      ) {
+        checkClassString(node.right.text, source, node.right, rel);
+      } else if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        (node.expression.name.text === 'add' ||
+          node.expression.name.text === 'toggle' ||
+          node.expression.name.text === 'remove') &&
+        ts.isPropertyAccessExpression(node.expression.expression) &&
+        node.expression.expression.name.text === 'classList'
+      ) {
+        for (const arg of node.arguments) {
+          if (ts.isStringLiteral(arg)) checkClassString(arg.text, source, arg, rel);
+        }
+      }
+
+      ts.forEachChild(node, (child) => visit(child, nextFn));
+    };
+
+    visit(source, null);
+  }
 }
 
 if (violations.length > 0) {

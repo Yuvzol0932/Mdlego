@@ -80,7 +80,7 @@
 npm install
 
 npm run dev            # 启动 Vite 开发服务器
-npm run verify         # 四道代码门禁 + 类型检查 + 单元测试 + 生产构建
+npm run verify         # 五道代码门禁 + 类型检查 + 单元测试 + 生产构建 + CSS 产物审计
 npm run smoke          # 无头 Chrome 移动端尺寸冒烟测试
 npm run android:build  # Web 构建 → 同步资源 → Gradle 打包 → 产物布局与 APK 校验
 ```
@@ -91,10 +91,12 @@ npm run android:build  # Web 构建 → 同步资源 → Gradle 打包 → 产�
 #### 自动化门禁（失败将直接阻断 `verify`）
 | 命令 | 拦截范围 |
 | :--- | :--- |
-| `check:boundaries` | `core` 反向依赖 `data`/`views`；视图层直接访问 `indexedDB` |
+| `check:boundaries` | `core` 反向依赖上层或访问浏览器全局；`views` 直接访问 `indexedDB`/`localStorage`/`fetch`/`Capacitor`；任意非测试文件使用显式 `any` |
 | `check:state` | 视图层绕过 `dispatch` 直接篡改 `state` 属性 |
 | `check:selectors` | 非视图层使用裸 CSS 选择器绑定逻辑 |
 | `check:tokens` | 令牌文件外出现硬编码色值，或非玻璃层使用模糊滤镜 |
+| `check:invariants` | 样式加载顺序、`[hidden]` 兜底、`:first-of-type` 禁用、`view-transition-name` 禁用、未加超时兜底的 `.finished`、视图层未定义样式的死类名 |
+| `audit-built-css` | Vite/Lightning CSS 压缩阶段误删 `translate`/`clip-path`/`backdrop-filter` 等风险声明 |
 
 #### 本地构建环境
 - **Node.js**：`^22.22.2 || ^24.15.0 || >=26`

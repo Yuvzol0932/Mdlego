@@ -15,6 +15,7 @@ import {
   allowsFade,
   allowsTransform,
   allowsViewTransition,
+  computeRevealRadius,
   effectiveMotion,
   fadeDuration,
   highlightDuration,
@@ -117,5 +118,35 @@ describe('CSS 令牌与 JS 常量一致', () => {
     ]) {
       expect(tokensCss).toContain(`--${name}:`);
     }
+  });
+});
+
+describe('computeRevealRadius', () => {
+  it('四角与中心点的精确欧氏半径', () => {
+    const vp = { width: 300, height: 400 };
+    expect(computeRevealRadius({ x: 0, y: 0 }, vp)).toBe(500);
+    expect(computeRevealRadius({ x: 300, y: 0 }, vp)).toBe(500);
+    expect(computeRevealRadius({ x: 0, y: 400 }, vp)).toBe(500);
+    expect(computeRevealRadius({ x: 300, y: 400 }, vp)).toBe(500);
+    expect(computeRevealRadius({ x: 150, y: 200 }, vp)).toBe(250);
+  });
+
+  it('非对称点击与小数坐标向上取整', () => {
+    expect(computeRevealRadius({ x: 100, y: 150 }, { width: 400, height: 800 })).toBe(716);
+    expect(computeRevealRadius({ x: 100.4, y: 200.6 }, { width: 300, height: 400 })).toBe(283);
+  });
+
+  it('原点在视口外时仍覆盖最远角', () => {
+    expect(computeRevealRadius({ x: -50, y: 500 }, { width: 300, height: 400 })).toBe(611);
+  });
+
+  it('视口或原点为非正/非有限值时安全返回 0', () => {
+    expect(computeRevealRadius({ x: 10, y: 10 }, { width: 0, height: 400 })).toBe(0);
+    expect(computeRevealRadius({ x: 10, y: 10 }, { width: 300, height: 0 })).toBe(0);
+    expect(computeRevealRadius({ x: 10, y: 10 }, { width: -300, height: 400 })).toBe(0);
+    expect(computeRevealRadius({ x: 10, y: 10 }, { width: Number.NaN, height: 400 })).toBe(0);
+    expect(computeRevealRadius({ x: 10, y: 10 }, { width: 300, height: Number.POSITIVE_INFINITY })).toBe(0);
+    expect(computeRevealRadius({ x: Number.NaN, y: 10 }, { width: 300, height: 400 })).toBe(0);
+    expect(computeRevealRadius({ x: 10, y: Number.NEGATIVE_INFINITY }, { width: 300, height: 400 })).toBe(0);
   });
 });

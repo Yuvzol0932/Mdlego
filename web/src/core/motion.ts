@@ -94,3 +94,27 @@ export function pageEnterClass(direction: 'forward' | 'back', level: MotionLevel
   // simple 用同一类名，具体表现（是否位移）由 CSS 的强度覆盖决定
   return direction === 'forward' ? 'page-enter--forward' : 'page-enter--back';
 }
+
+/**
+ * 计算主题切换圆形扩散半径（px，向上取整）：
+ * 原点到视口 `[0..width] × [0..height]` 四个角的最大欧氏距离。
+ * 视口宽高非正或输入非有限数时安全返回 0（纯函数，不访问 window/document）。
+ */
+export function computeRevealRadius(
+  origin: { readonly x: number; readonly y: number },
+  viewport: { readonly width: number; readonly height: number },
+): number {
+  if (
+    !Number.isFinite(viewport.width) ||
+    !Number.isFinite(viewport.height) ||
+    viewport.width <= 0 ||
+    viewport.height <= 0 ||
+    !Number.isFinite(origin.x) ||
+    !Number.isFinite(origin.y)
+  ) {
+    return 0;
+  }
+  const dx = Math.max(Math.abs(origin.x), Math.abs(viewport.width - origin.x));
+  const dy = Math.max(Math.abs(origin.y), Math.abs(viewport.height - origin.y));
+  return Math.ceil(Math.hypot(dx, dy));
+}
