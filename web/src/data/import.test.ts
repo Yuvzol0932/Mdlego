@@ -3,6 +3,7 @@ import {
   decodeText,
   encodeText,
   MAX_FILE_BYTES,
+  MAX_PDF_BYTES,
   parseIncomingFile,
   sha256Hex,
   sortByRecent,
@@ -275,6 +276,52 @@ describe('parseIncomingFile', () => {
     const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...body]);
     const r = await parseIncomingFile(incoming({ bytes }), new Set(), 1000);
     expect(r.ok && r.doc.title).toBe('带BOM的标题');
+  });
+
+  it('PDF 被识别为 pdf 文档并原样带回字节', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\n%fake body');
+    const r = await parseIncomingFile(incoming({ name: '论文.pdf', bytes }), new Set(), 1000);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.doc.kind).toBe('pdf');
+      expect(r.doc.title).toBe('论文');
+      expect(r.doc.text).toBe('');
+      expect(r.pdfBytes).toBe(bytes);
+    }
+  });
+
+  it('扩展名不是 .pdf 但文件头是 %PDF- 也按 PDF 接收', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.7\n');
+    const r = await parseIncomingFile(incoming({ name: 'download.bin', bytes }), new Set(), 1000);
+    expect(r.ok && r.doc.kind).toBe('pdf');
+  });
+
+  it('伪装成 .pdf 的文本被拒绝', async () => {
+    const r = await parseIncomingFile(
+      incoming({ name: 'fake.pdf', bytes: new TextEncoder().encode('not a pdf') }),
+      new Set(),
+      1000,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toContain('PDF');
+  });
+
+  it('超过 30 MB 的 PDF 被拒绝', async () => {
+    const bytes = new Uint8Array(MAX_PDF_BYTES + 1);
+    bytes.set([0x25, 0x50, 0x44, 0x46, 0x2d]);
+    const r = await parseIncomingFile(incoming({ name: 'big.pdf', bytes }), new Set(), 1000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toContain('30 MB');
+  });
+
+  it('PDF 内容去重与 docId 幂等', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\nsame');
+    const hash = await sha256Hex(bytes);
+    const dup = await parseIncomingFile(incoming({ name: 'a.pdf', bytes }), new Set([hash]), 1000);
+    expect(dup.ok && dup.duplicate).toBe(true);
+    const a = await parseIncomingFile(incoming({ name: 'a.pdf', bytes }), new Set(), 1000);
+    const b = await parseIncomingFile(incoming({ name: 'b.pdf', bytes }), new Set(), 2000);
+    expect(a.ok && b.ok && a.doc.id === b.doc.id).toBe(true);
   });
 });
 

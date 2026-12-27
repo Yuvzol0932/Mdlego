@@ -13,9 +13,17 @@ import type { Doc, FileFingerprint, TextEncoding } from '../core/types';
 
 /** 导入上限。超过就明确拒绝，不让 WebView 被超大文件拖死。 */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** PDF 上限：扫描版 PDF 动辄十几 MB，单独放宽；仍受原生读取上限约束。 */
+export const MAX_PDF_BYTES = 30 * 1024 * 1024;
 
 /** 允许的扩展名。 */
-const ALLOWED_EXT = /\.(md|markdown|txt)$/i;
+const ALLOWED_EXT = /\.(md|markdown|txt|pdf)$/i;
+
+/** PDF 文件头（规范允许头部前有少量空白/垃圾字节，这里只认文件起始的 %PDF-）。 */
+function hasPdfMagic(bytes: Uint8Array): boolean {
+  return bytes.length >= 5
+    && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+}
 
 /** 一个待导入的原始文件。 */
 export interface IncomingFile {
@@ -29,7 +37,13 @@ export interface IncomingFile {
 
 /** 导入结果。失败时带明确原因，不静默跳过。 */
 export type ImportResult =
-  | { readonly ok: true; readonly doc: Doc; readonly duplicate: boolean }
+  | {
+      readonly ok: true;
+      readonly doc: Doc;
+      readonly duplicate: boolean;
+      /** PDF 原始字节；由 data/library 写入 IndexedDB `pdfs` 表，其余类型为 undefined。 */
+      readonly pdfBytes?: Uint8Array;
+    }
   | { readonly ok: false; readonly name: string; readonly reason: string };
 
 /** 计算字节数组的 SHA-256（十六进制小写）。 */
@@ -132,8 +146,12 @@ export async function parseIncomingFile(
   existingHashes: ReadonlySet<string>,
   now: number,
 ): Promise<ImportResult> {
+  const wantsPdf = file.name.toLowerCase().endsWith('.pdf');
+  // 扩展名不是 .pdf 但文件头是 %PDF-（系统分享常把类型报成 octet-stream）：同样按 PDF 接收
+  if (wantsPdf || hasPdfMagic(file.bytes)) return parsePdfFile(file, existingHashes, now);
+
   if (!ALLOWED_EXT.test(file.name)) {
-    return { ok: false, name: file.name, reason: '只支持 .md / .markdown / .txt' };
+    return { ok: false, name: file.name, reason: '只支持 .md / .markdown / .txt / .pdf' };
   }
   if (file.bytes.byteLength === 0) {
     return { ok: false, name: file.name, reason: '文件是空的' };
@@ -165,6 +183,47 @@ export async function parseIncomingFile(
   };
 
   return { ok: true, doc, duplicate };
+}
+
+/**
+ * 解析 PDF 文件：不尝试解码文本，只校验文件头 / 大小并生成元数据。
+ * 原始字节随结果返回，由调用方写入 IndexedDB `pdfs` 表。
+ */
+async function parsePdfFile(
+  file: IncomingFile,
+  existingHashes: ReadonlySet<string>,
+  now: number,
+): Promise<ImportResult> {
+  if (file.bytes.byteLength === 0) {
+    return { ok: false, name: file.name, reason: '文件是空的' };
+  }
+  if (file.bytes.byteLength > MAX_PDF_BYTES) {
+    return { ok: false, name: file.name, reason: `超过 30 MB 上限（${(file.bytes.byteLength / 1048576).toFixed(1)} MB）` };
+  }
+  if (!hasPdfMagic(file.bytes)) {
+    return { ok: false, name: file.name, reason: '不是有效的 PDF 文件' };
+  }
+
+  const sha256 = await sha256Hex(file.bytes);
+  const duplicate = existingHashes.has(sha256);
+  const fingerprint: FileFingerprint = {
+    size: file.size > 0 ? file.size : file.bytes.byteLength,
+    mtimeMs: file.mtimeMs,
+    sha256,
+  };
+  const doc: Doc = {
+    id: `doc-${sha256.slice(0, 16)}`,
+    kind: 'pdf',
+    title: titleFromFilename(file.name),
+    text: '',
+    encoding: 'utf-8',
+    source: file.uri !== undefined ? { kind: 'file', uri: file.uri } : { kind: 'inline' },
+    fingerprint,
+    importedAt: now,
+    lastReadAt: null,
+    progress: null,
+  };
+  return { ok: true, doc, duplicate, pdfBytes: file.bytes };
 }
 
 /** 按最近阅读排序：读过的在前、越近越前；没读过的按导入时间。 */

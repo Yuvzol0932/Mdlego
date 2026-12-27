@@ -34,6 +34,37 @@ const CDP_PORT = 9333;
 
 /** 导入用的临时 Markdown 文件。 */
 const SAMPLE_MD = join(ROOT, 'artifacts', '.smoke-sample.md');
+
+/** 导入用的最小两页 PDF（现场组装，带正确 xref 偏移，避免往仓库塞二进制夹具）。 */
+const SAMPLE_PDF = join(ROOT, 'artifacts', '.smoke-sample.pdf');
+function buildSamplePdf() {
+  const texts = ['Page One', 'Page Two'];
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${texts.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${texts.length} >>`,
+  ];
+  for (const text of texts) {
+    const stream = `BT /F1 24 Tf 60 300 Td (${text}) Tj ET`;
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>');
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  }
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+  // 上面的模板把两页的 Contents 都写成 4 0 R；按顺序修正为 4 / 6
+  objects[2] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>';
+  objects[4] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>';
+
+  let out = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((body, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) out += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return out;
+}
 const SAMPLE_CONTENT = `# 词根 -spect-（看）
 
 来自拉丁语 *specere*，表示「看」。同源词根还有 -spic-。
@@ -193,6 +224,7 @@ async function main() {
 
   mkdirSync(ARTIFACTS, { recursive: true });
   writeFileSync(SAMPLE_MD, SAMPLE_CONTENT, 'utf8');
+  writeFileSync(SAMPLE_PDF, buildSamplePdf(), 'latin1');
 
   // ES module 在 file:// 下会被 CORS 静默拦截，必须走 HTTP
   const server = await serveStatic(join(ROOT, 'www'));
@@ -872,12 +904,81 @@ async function main() {
       `!!document.querySelector('[data-testid="reader-print"]')`) === true);
     await evaluate(cdp, sid, `document.querySelector('[data-testid="menu-panel"]')?.remove(); true`);
 
+    // ── PDF 导入与阅读 ──────────────────────────────────────────
+    console.log('\n【PDF 导入与阅读】');
+    await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);
+    await sleep(900);
+    await click(cdp, sid, 'import-file');
+    await sleep(300);
+    const { root: pdfDomRoot } = await cdp.send('DOM.getDocument', {}, sid);
+    const { nodeId: pdfInputId } = await cdp.send(
+      'DOM.querySelector',
+      { nodeId: pdfDomRoot.nodeId, selector: 'input[type=file]' },
+      sid,
+    );
+    if (!pdfInputId) throw new Error('PDF 导入未创建文件输入框');
+    await cdp.send('DOM.setFileInputFiles', { files: [SAMPLE_PDF], nodeId: pdfInputId }, sid);
+    await sleep(1600);
+
+    const pdfCardFound = await evaluate(cdp, sid,
+      `!![...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('smoke-sample'))`);
+    check('PDF 导入后出现在书架', pdfCardFound === true);
+
+    await evaluate(cdp, sid, `(() => {
+      const card = [...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('smoke-sample'));
+      if (card) card.click();
+      return !!card;
+    })()`);
+    await sleep(2400);
+
+    const pdfState = await evaluate(cdp, sid, `(() => {
+      const pages = [...document.querySelectorAll('[data-testid^="pdf-page-"]')];
+      const canvas = document.querySelector('[data-testid="pdf-page-1"] canvas');
+      return {
+        prog: document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? '',
+        pageSlots: pages.length,
+        rendered: pages.filter((s) => s.getAttribute('data-rendered') === '1').length,
+        canvasW: canvas ? canvas.width : 0,
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+        layout: document.querySelector('[data-testid="shell"]')?.getAttribute('data-layout') ?? '',
+      };
+    })()`);
+    check('PDF 阅读页识别页数', pdfState.prog.includes('第 1 / 2 页'), pdfState.prog);
+    check('PDF 首页画布已渲染', pdfState.pageSlots === 2 && pdfState.rendered >= 1 && pdfState.canvasW > 0,
+      JSON.stringify(pdfState));
+    await checkLayout(cdp, sid, 'PDF 阅读页（连续滚动）');
+
+    await click(cdp, sid, 'pdf-zoom-in');
+    await sleep(500);
+    check('PDF 放大按钮生效', await evaluate(cdp, sid,
+      `document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent === '125%'`) === true);
+    await click(cdp, sid, 'pdf-zoom-label');
+    await sleep(400);
+
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(300);
+    await click(cdp, sid, 'pdf-mode-single');
+    await sleep(700);
+    check('PDF 切到单页阅读', await evaluate(cdp, sid,
+      `document.querySelector('[data-testid="shell"]')?.getAttribute('data-layout') === 'single'`) === true);
+    await click(cdp, sid, 'pdf-next');
+    await sleep(600);
+    const pdfPage2 = await evaluate(cdp, sid,
+      `document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? ''`);
+    check('PDF 单页翻到第 2 页', pdfPage2.includes('第 2 / 2 页'), pdfPage2);
+    await checkLayout(cdp, sid, 'PDF 阅读页（单页）');
+    await capture(cdp, sid, 'pdf-01-reader-single');
+
+    await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);
+    await sleep(900);
+
     const noErrors = await evaluate(cdp, sid, `window.__smokeErrors ? window.__smokeErrors.length : 0`);
     check('页面无未捕获错误', noErrors === 0);
   } finally {
     try { proc.kill(); } catch { /* ignore */ }
     await server.close();
     try { unlinkSync(SAMPLE_MD); } catch { /* ignore */ }
+    try { unlinkSync(SAMPLE_PDF); } catch { /* ignore */ }
   }
 
   const failed = checks.filter((c) => !c.ok);

@@ -157,7 +157,7 @@ export function pickBrowserFiles(): Promise<NativeFile[]> {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.accept = '.md,.markdown,.txt,text/markdown,text/plain';
+    input.accept = '.md,.markdown,.txt,.pdf,text/markdown,text/plain,application/pdf';
 
     // 挂到 DOM 上：一是让 CDP/自动化能给这个 input 设文件，
     // 二是某些浏览器对「游离的 input」不派发 change 事件。

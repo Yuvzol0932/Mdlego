@@ -95,10 +95,24 @@ describe('STORE_SCHEMA / storesForVersion：v1 与 v2 的仓库描述', () => {
     expect(sessions?.indexes).toEqual([{ name: 'by_started', keyPath: 'startedAt' }]);
   });
 
-  it('DB_VERSION 是 2，且当前版本要建的表就是 v2 描述', () => {
-    expect(DB_VERSION).toBe(2);
-    expect(storesForVersion(DB_VERSION)).toEqual(storesForVersion(2));
-    expect(Object.keys(STORE_SCHEMA)).toEqual(['1', '2']);
+  it('v3 在 v2 五张表之外只多 pdfs，v2 老表描述逐字段不变', () => {
+    expect(storeNames(3)).toEqual(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs']);
+    for (const v2Store of storesForVersion(2)) {
+      expect(findStore(3, v2Store.name)).toEqual(v2Store);
+    }
+  });
+
+  it('pdfs：keyPath docId，无索引', () => {
+    const pdfs = findStore(3, 'pdfs');
+    expect(pdfs).toBeDefined();
+    expect(pdfs?.keyPath).toBe('docId');
+    expect(pdfs?.indexes).toEqual([]);
+  });
+
+  it('DB_VERSION 是 3，且当前版本要建的表就是 v3 描述', () => {
+    expect(DB_VERSION).toBe(3);
+    expect(storesForVersion(DB_VERSION)).toEqual(storesForVersion(3));
+    expect(Object.keys(STORE_SCHEMA)).toEqual(['1', '2', '3']);
   });
 
   it('未知版本没有仓库描述（不会凭空建表）', () => {
@@ -155,11 +169,33 @@ describe('applyUpgrade：按描述建表，只补缺失、不删不改已有仓�
     expect(created.map((store) => store.name)).toEqual(['tasks', 'meta', 'sessions']);
     expect(created.find((store) => store.name === 'tasks')?.keyPath).toEqual(['docId', 'bid', 'index']);
   });
+
+  it('全新安装 0 → v3：按 v1/v2/v3 描述建齐六张表（含 pdfs）', () => {
+    const { db, created } = fakeDb();
+    applyUpgrade(db, 0, 3);
+
+    expect(created.map((store) => store.name)).toEqual(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs']);
+    expect(created.find((store) => store.name === 'pdfs')?.keyPath).toBe('docId');
+  });
+
+  it('v2 老库 2 → v3：只补建 pdfs，五张老表连碰都不碰', () => {
+    const { db, created, names } = fakeDb(['docs', 'marks', 'tasks', 'meta', 'sessions']);
+    applyUpgrade(db, 2, 3);
+
+    expect(created.map((store) => store.name)).toEqual(['pdfs']);
+    expect([...names].sort()).toEqual(['docs', 'marks', 'meta', 'pdfs', 'sessions', 'tasks']);
+  });
+
+  it('已经是 v3 再打开（3 → 3）：什么也不建，幂等', () => {
+    const { db, created } = fakeDb(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs']);
+    applyUpgrade(db, 3, 3);
+    expect(created).toEqual([]);
+  });
 });
 
 describe('deleteDoc 仓库边界', () => {
-  it('deleteDoc 只清理 docs/marks/tasks，刻意保留 sessions 统计历史', () => {
-    expect(DELETE_DOC_STORES).toEqual(['docs', 'marks', 'tasks']);
+  it('deleteDoc 清理 docs/marks/tasks/pdfs，刻意保留 sessions 统计历史', () => {
+    expect(DELETE_DOC_STORES).toEqual(['docs', 'marks', 'tasks', 'pdfs']);
     expect(DELETE_DOC_STORES).not.toContain('sessions');
   });
 });

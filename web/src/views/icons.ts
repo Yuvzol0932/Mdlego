@@ -9,7 +9,7 @@ export type IconName =
   | 'settings' | 'back' | 'type' | 'plus' | 'list' | 'search' | 'close' | 'trash'
   | 'book' | 'shelf' | 'chart' | 'more' | 'bookmark' | 'play' | 'check' | 'chevron'
   | 'drop' | 'underline' | 'strike' | 'note' | 'copy' | 'sun' | 'moon' | 'palette' | 'image'
-  | 'pause' | 'print' | 'share' | 'edit' | 'speaker'
+  | 'pause' | 'print' | 'share' | 'edit' | 'speaker' | 'minus'
   | 'database' | 'info' | 'download' | 'clock' | 'flame' | 'sliders' | 'sparkle' | 'refresh';
 
 /** 每个图标的路径（可含多段）。 */
@@ -28,6 +28,7 @@ export const ICON_PATHS: Readonly<Record<IconName, string>> = {
   back: 'M19 12H5M11 18l-6-6 6-6',
   type: 'M3 18 7.5 6 12 18M4.6 14h5.8M14 18l3-8 3 8M15.2 15.2h3.6',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.35-4.35',
   close: 'M18 6 6 18M6 6l12 12',

@@ -1,0 +1,170 @@
+/**
+ * PDF 阅读页样式。
+ *
+ * 复用 reader-shell.css 的顶栏 / 底栏 / 玻璃与收放规则，
+ * 这里只负责页面舞台、纸张槽位、缩放控件与单页翻页浮钮。
+ * 颜色/间距/圆角/层级一律引用 tokens.css 的令牌。
+ */
+
+/* ── 页面外壳 ─────────────────────────────────── */
+
+.pdf-reader .pdf-main {
+  padding: 0;
+}
+
+/* 单页模式：锁定在一屏内，由脚本接管平移与翻页手势 */
+.pdf-reader[data-layout='single'] {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.pdf-reader[data-layout='single'] .pdf-main {
+  overflow: hidden;
+}
+
+/* ── 页面舞台 ─────────────────────────────────── */
+
+.pdf-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: calc(100vh - 65px - var(--safe-top));
+  padding: var(--sp-3) var(--sp-3) calc(84px + var(--safe-bottom));
+  background: var(--paper);
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pdf-reader[data-layout='single'] .pdf-stage {
+  height: 100%;
+  min-height: 0;
+  justify-content: center;
+  padding-bottom: calc(76px + var(--safe-bottom));
+  overflow: hidden;
+  touch-action: none;
+}
+
+/* 连续滚动：所有页面居中对齐、纵向排布；放大后由 translate3d 横向平移 */
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  will-change: transform;
+}
+
+.pdf-reader[data-layout='single'] .pdf-pages {
+  justify-content: center;
+  max-height: 100%;
+}
+
+/* 单张纸：未渲染时显示纸色占位，渲染完成后画布铺满 */
+.pdf-slot {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-raised);
+}
+
+.pdf-slot[data-rendered='1'] {
+  background: var(--paper-raised);
+}
+
+.pdf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 加载中 / 出错提示：覆盖在舞台中央 */
+.pdf-status {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--sp-6) var(--sp-5);
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui-desc);
+  line-height: var(--lh-tight);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ── 底栏缩放控件 ─────────────────────────────── */
+
+.pdf-zoom {
+  appearance: none;
+  min-width: 46px;
+  height: 32px;
+  padding: 0 var(--sp-1);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui-desc);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--motion-fade-dur) var(--ease-out);
+}
+
+.pdf-zoom:active {
+  background: var(--rule);
+}
+
+.pdf-zoom:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 缩放到头时按钮禁用态 */
+.pdf-reader .reader-dock__btn:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+/* ── 单页模式翻页浮钮 ─────────────────────────── */
+
+.pdf-nav__btn {
+  position: fixed;
+  bottom: calc(86px + var(--safe-bottom));
+  z-index: var(--z-dock);
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: var(--hairline-width) solid var(--rule);
+  border-radius: var(--r-pill);
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  box-shadow: var(--shadow-raised);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--motion-transform-dur) var(--ease-out);
+}
+
+.pdf-nav__btn:active {
+  transform: scale(0.94);
+}
+
+.pdf-nav--prev {
+  left: var(--sp-4);
+}
+
+.pdf-nav--next {
+  right: var(--sp-4);
+}
+
+/* 上一页复用同一枚 chevron 图标，翻转朝左 */
+.pdf-nav--prev .icon {
+  transform: rotate(180deg);
+}

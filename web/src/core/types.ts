@@ -34,6 +34,9 @@ export interface FileFingerprint {
 /** 文本编码探测结果。中文笔记常见 GBK，必须记录以便原样回写。 */
 export type TextEncoding = 'utf-8' | 'utf-8-bom' | 'gbk' | 'unknown';
 
+/** 文档类型。旧数据没有该字段，一律按 markdown 处理。 */
+export type DocKind = 'markdown' | 'pdf';
+
 /** 书封装帧版式：典雅框线 / 杂志腰封 / 几何日轮 / 斜切色块 / 极简排印 / 古籍题签。 */
 export type CoverPattern = 'frame' | 'band' | 'orb' | 'slash' | 'minimal' | 'folio';
 
@@ -55,9 +58,16 @@ export interface DocCover {
 export interface Doc {
   /** 稳定主键，导入时生成，永不复用。 */
   readonly id: string;
+  /**
+   * 文档类型；缺省视为 markdown。
+   * PDF 文档的 text 恒为空串，原始字节另存 IndexedDB `pdfs` 表。
+   */
+  readonly kind?: DocKind;
+  /** PDF 页数（首次打开 PDF 后回填；其他类型无此字段）。 */
+  readonly pageCount?: number;
   /** 显示标题：优先首个一级标题，否则文件名（去扩展名）。 */
   readonly title: string;
-  /** 原始 Markdown 全文（已解码为 JS 字符串，不含 BOM）。 */
+  /** 原始 Markdown 全文（已解码为 JS 字符串，不含 BOM）；PDF 为空串。 */
   readonly text: string;
   /** 原文编码，回写时按此编码回去，避免中文乱码。 */
   readonly encoding: TextEncoding;
@@ -456,6 +466,8 @@ export type StateAction =
   | { readonly type: 'doc/updated'; readonly doc: Doc }
   | { readonly type: 'reader/loading' }
   | { readonly type: 'reader/ready'; readonly render: RenderResult }
+  /** PDF 文档就绪：不走 Markdown 渲染，render 保持 null，由 PDF 阅读页自行渲染。 */
+  | { readonly type: 'reader/pdf-ready' }
   | { readonly type: 'reader/error'; readonly message: string }
   | { readonly type: 'marks/loaded'; readonly marks: readonly Mark[] }
   | { readonly type: 'words/loaded'; readonly words: readonly WordEntry[] }

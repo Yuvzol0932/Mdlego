@@ -10,6 +10,7 @@
  */
 
 import type { BackupData } from '../core/backup';
+import { isPdfDoc } from '../core/pdf';
 import { normalizeWords } from '../core/vocabulary';
 import {
   getAllDocs,
@@ -36,7 +37,9 @@ export async function collectBackupData(): Promise<BackupData> {
     ? rawBookmarks.filter((value): value is string => typeof value === 'string')
     : [];
   return {
-    docs,
+    // PDF 原始字节体积大、不适合塞进 JSON 备份：备份只收录 Markdown 文档，
+    // 恢复后 PDF 需从原文件重新导入（不写半份无法打开的条目）。
+    docs: docs.filter((doc) => !isPdfDoc(doc)),
     marks,
     tasks,
     sessions,
@@ -50,7 +53,7 @@ export async function collectBackupData(): Promise<BackupData> {
 export async function applyBackupData(data: BackupData): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['docs', 'marks', 'tasks', 'sessions'], 'readwrite');
+    const tx = db.transaction(['docs', 'marks', 'tasks', 'sessions', 'pdfs'], 'readwrite');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('恢复事务失败'));
     tx.onabort = () => reject(tx.error ?? new Error('恢复事务被中止'));
@@ -58,10 +61,12 @@ export async function applyBackupData(data: BackupData): Promise<void> {
     const marks = tx.objectStore('marks');
     const tasks = tx.objectStore('tasks');
     const sessions = tx.objectStore('sessions');
+    const pdfs = tx.objectStore('pdfs');
     docs.clear();
     marks.clear();
     tasks.clear();
     sessions.clear();
+    pdfs.clear();
     for (const doc of data.docs) docs.put(doc);
     for (const mark of data.marks) marks.put(mark);
     for (const task of data.tasks) tasks.put(task);

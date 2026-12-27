@@ -1,6 +1,6 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
-import { readFileSync } from 'node:fs';
+import { defineConfig, type Plugin } from 'vite';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
@@ -16,7 +16,41 @@ const commit = process.env.GIT_COMMIT ?? 'nogit';
 const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
 const buildId = `${commit}-${stamp}`;
 
+/**
+ * 把 pdfjs-dist 的运行时资源（worker、中文 CMap、标准字体、wasm 解码器、ICC）
+ * 复制到 web/public/pdfjs/，让 Vite dev 与生产构建都能离线提供这些静态文件。
+ * 目标目录已加入 .gitignore，只在 pdfjs-dist 版本变化时重新复制。
+ */
+function pdfjsAssetsPlugin(): Plugin {
+  const target = resolve(here, 'web/public/pdfjs');
+  const marker = resolve(target, '.version');
+  const version = (
+    JSON.parse(readFileSync(resolve(here, 'node_modules/pdfjs-dist/package.json'), 'utf8')) as {
+      version: string;
+    }
+  ).version;
+
+  return {
+    name: 'mdlego-pdfjs-assets',
+    buildStart() {
+      if (existsSync(marker) && readFileSync(marker, 'utf8').trim() === version) return;
+      rmSync(target, { recursive: true, force: true });
+      mkdirSync(target, { recursive: true });
+      const source = resolve(here, 'node_modules/pdfjs-dist');
+      for (const dir of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+        cpSync(resolve(source, dir), resolve(target, dir), { recursive: true });
+      }
+      cpSync(
+        resolve(source, 'legacy/build/pdf.worker.min.mjs'),
+        resolve(target, 'pdf.worker.min.mjs'),
+      );
+      writeFileSync(marker, version);
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [pdfjsAssetsPlugin()],
   root: resolve(here, 'web'),
   publicDir: resolve(here, 'web/public'),
   base: './',

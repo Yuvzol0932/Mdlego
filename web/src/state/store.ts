@@ -112,6 +112,9 @@ export function reduce(state: State, action: StateAction): State {
     case 'reader/ready':
       return { ...state, readerStatus: 'ready', render: action.render, readerError: null };
 
+    case 'reader/pdf-ready':
+      return { ...state, readerStatus: 'ready', render: null, readerError: null };
+
     case 'reader/error':
       return { ...state, readerStatus: 'error', readerError: action.message, render: null };
 

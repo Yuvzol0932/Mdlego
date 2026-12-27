@@ -6,12 +6,13 @@
  * 文档 / 标注 / 任务这些"可能很大"的数据放 IndexedDB，设置放 localStorage，
  * 各取所长，不为一条文档里的表格形式牺牲实际体验。
  *
- * 表结构（DB_VERSION = 2）：
+ * 表结构（DB_VERSION = 3）：
  *   docs      keyPath `id`                文档正文与元数据，by_last_read / by_imported
  *   marks     keyPath `id`                标注，by_doc / by_created
  *   tasks     keyPath `[docId,bid,index]` 任务勾选，by_doc
  *   meta      keyPath `key`               迁移标记等
  *   sessions  keyPath `id`                阅读会话，by_started（阶段 C6 统计）
+ *   pdfs      keyPath `docId`             PDF 原始字节（离线阅读用）
  *
  * 迁移策略（v1 → v2）：升级时**只补建缺失的对象仓库**，从不删除或重建已有仓库，
  * 因此老用户的 docs/marks/tasks/meta 及其数据原样可读。"每个版本该有哪些仓库与索引"
@@ -25,8 +26,8 @@
 import type { Doc, Mark, ReadingSession, TaskState } from '../core/types';
 
 const DB_NAME = 'mdlego';
-/** 数据库结构版本。v1 = docs/marks/tasks/meta；v2 新增 sessions（阅读统计）。 */
-export const DB_VERSION = 2;
+/** 数据库结构版本。v1 = docs/marks/tasks/meta；v2 新增 sessions；v3 新增 pdfs。 */
+export const DB_VERSION = 3;
 
 // ─────────────────────────────────────────────
 // 表结构纯描述（迁移的可测事实源）
@@ -111,12 +112,48 @@ const V2_STORES: readonly StoreSchema[] = [
 ];
 
 /**
+ * v3 的六张表：v2 的五张表原样保留，只多一张 `pdfs`。
+ * 同样逐字段重写（不复用 V2_STORES 引用），迁移测试才能逐字段比对。
+ */
+const V3_STORES: readonly StoreSchema[] = [
+  {
+    name: 'docs',
+    keyPath: 'id',
+    indexes: [
+      { name: 'by_last_read', keyPath: 'lastReadAt' },
+      { name: 'by_imported', keyPath: 'importedAt' },
+    ],
+  },
+  {
+    name: 'marks',
+    keyPath: 'id',
+    indexes: [
+      { name: 'by_doc', keyPath: 'docId' },
+      { name: 'by_created', keyPath: 'createdAt' },
+    ],
+  },
+  {
+    name: 'tasks',
+    keyPath: ['docId', 'bid', 'index'],
+    indexes: [{ name: 'by_doc', keyPath: 'docId' }],
+  },
+  { name: 'meta', keyPath: 'key', indexes: [] },
+  {
+    name: 'sessions',
+    keyPath: 'id',
+    indexes: [{ name: 'by_started', keyPath: 'startedAt' }],
+  },
+  { name: 'pdfs', keyPath: 'docId', indexes: [] },
+];
+
+/**
  * 版本 → 该版本结束时**应当存在**的全部仓库（累进描述，不是增量差异）。
  * 比较两个版本的描述，就能证明「升级只多了一张表」而不是把旧库推倒重建。
  */
 export const STORE_SCHEMA: Readonly<Record<number, readonly StoreSchema[]>> = {
   1: V1_STORES,
   2: V2_STORES,
+  3: V3_STORES,
 };
 
 /** 取某个数据库版本应有仓库的纯描述；未知版本返回空数组。 */
@@ -173,7 +210,7 @@ export function applyUpgrade(db: UpgradeDb, oldVersion: number, newVersion: numb
 export type SharedDatabase = Omit<IDBDatabase, 'close'>;
 
 /** Stores cleared when deleting a book; sessions are intentionally preserved for reading stats. */
-export const DELETE_DOC_STORES = ['docs', 'marks', 'tasks'] as const;
+export const DELETE_DOC_STORES = ['docs', 'marks', 'tasks', 'pdfs'] as const;
 
 /** 打开（必要时创建/升级）数据库。多次调用复用同一个 Promise。 */
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -258,7 +295,38 @@ export async function deleteDoc(docId: string): Promise<void> {
   const taskKeys = await asPromise(taskIndex.getAllKeys(IDBKeyRange.only(docId)));
   for (const key of taskKeys) tx.objectStore('tasks').delete(key);
 
+  tx.objectStore('pdfs').delete(docId);
+
   await txDone(tx);
+}
+
+// ─────────────────────────────────────────────
+// pdfs（PDF 原始字节）
+// ─────────────────────────────────────────────
+
+interface PdfRecord {
+  readonly docId: string;
+  readonly bytes: ArrayBuffer;
+}
+
+/** 写入一篇 PDF 的原始字节（覆盖旧值）。 */
+export async function putPdfBytes(docId: string, bytes: Uint8Array): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('pdfs', 'readwrite');
+  // 切片出独立的 ArrayBuffer：调用方持有的 Uint8Array 可能来自更大的缓冲区
+  const copy = bytes.slice().buffer;
+  const record: PdfRecord = { docId, bytes: copy };
+  tx.objectStore('pdfs').put(record);
+  await txDone(tx);
+}
+
+/** 读取一篇 PDF 的原始字节；不存在返回 null。 */
+export async function getPdfBytes(docId: string): Promise<Uint8Array | null> {
+  const db = await openDb();
+  const tx = db.transaction('pdfs', 'readonly');
+  const row = await asPromise(tx.objectStore('pdfs').get(docId) as IDBRequest<PdfRecord | undefined>);
+  if (row === undefined) return null;
+  return new Uint8Array(row.bytes);
 }
 
 // ─────────────────────────────────────────────

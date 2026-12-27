@@ -56,6 +56,8 @@ public class MdlegoNative extends Plugin {
 
     /** 单文件上限，与 Web 层 MAX_FILE_BYTES 保持一致。 */
     private static final int MAX_BYTES = 10 * 1024 * 1024;
+    /** PDF 单文件上限，与 Web 层 MAX_PDF_BYTES 保持一致。 */
+    private static final int MAX_PDF_BYTES = 30 * 1024 * 1024;
     /** 检查更新请求的超时与响应上限（仅拉取小体积 JSON 清单）。 */
     private static final int UPDATE_TIMEOUT_MS = 5000;
     private static final int UPDATE_MAX_BYTES = 64 * 1024;
@@ -352,9 +354,10 @@ public class MdlegoNative extends Plugin {
         }
 
         byte[] bytes;
+        int limit = name.toLowerCase(Locale.ROOT).endsWith(".pdf") ? MAX_PDF_BYTES : MAX_BYTES;
         try (InputStream in = resolver.openInputStream(uri)) {
             if (in == null) throw new Exception("无法打开 content:// 流");
-            bytes = readAllLimited(in);
+            bytes = readAllLimited(in, limit);
         }
 
         if (size < 0) size = bytes.length;
@@ -370,14 +373,14 @@ public class MdlegoNative extends Plugin {
     }
 
     /** 带上限的读取，避免超大文件把内存打爆。 */
-    private byte[] readAllLimited(InputStream in) throws Exception {
+    private byte[] readAllLimited(InputStream in, int maxBytes) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
         int total = 0;
         int n;
         while ((n = in.read(buf)) != -1) {
             total += n;
-            if (total > MAX_BYTES) throw new Exception("文件超过 10 MB 上限");
+            if (total > maxBytes) throw new Exception("文件超过 " + (maxBytes / (1024 * 1024)) + " MB 上限");
             out.write(buf, 0, n);
         }
         return out.toByteArray();
@@ -412,7 +415,7 @@ public class MdlegoNative extends Plugin {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-                "text/markdown", "text/plain", "text/x-markdown",
+                "text/markdown", "text/plain", "text/x-markdown", "application/pdf",
                 "application/octet-stream", "*/*"
         });
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

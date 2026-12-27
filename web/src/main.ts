@@ -23,6 +23,7 @@ import { applyBackupData, collectBackupData } from './data/backup';
 import { loadVocabulary, saveLookupHistory, saveWordbook } from './data/vocabulary';
 import { copyText as writeClipboard } from './data/clipboard';
 import { sha256Hex } from './data/import';
+import { isPdfDoc } from './core/pdf';
 import { base64ToBytes, readNativeFiles, writeDocument } from './data/native';
 import { renderMarkdown } from './core/markdown';
 import {
@@ -113,6 +114,7 @@ import { FULL_STATE, FOLLOW_RADIUS_MAX, scrimOpacity, transformOf, type MorphSta
 import { MOVE_CANCEL_MS } from './views/back-gesture';
 import { setNativeBackIntercept } from './data/native';
 import { createReaderPage } from './views/reader';
+import { createPdfReaderPage, getActivePdfProgress } from './views/pdfreader';
 import { createEditorPage } from './views/editor';
 import { renderKit } from './views/kit';
 import type { MarksInput } from './views/marks';
@@ -463,6 +465,8 @@ async function bootstrap(): Promise<void> {
     const docs = [...state.docs].sort((a, b) => (b.lastReadAt ?? b.importedAt) - (a.lastReadAt ?? a.importedAt));
     const hits: SearchHit[] = [];
     for (const doc of docs) {
+      // PDF 正文是画布位图，没有可检索的文本块，跳过
+      if (isPdfDoc(doc)) continue;
       const render =
         doc.id === state.currentDocId && state.render !== null ? state.render : renderDocForSearch(doc);
       for (const hit of searchInRender(render, doc.id, q)) {
@@ -1727,6 +1731,13 @@ async function bootstrap(): Promise<void> {
     // 延后到转场结束再写 lastReadAt 并触发 store/IndexedDB，避免首帧期同步重绘书架与写盘抢帧
     pendingLastReadDocId = docId;
 
+    // PDF 文档不走 Markdown 渲染：清空标注并立即进入就绪态，由 PDF 阅读页自行读取字节、按页渲染
+    if (isPdfDoc(doc)) {
+      store.dispatch({ type: 'marks/loaded', marks: [] });
+      store.dispatch({ type: 'reader/pdf-ready' });
+      return;
+    }
+
     // 解析/渲染放 Worker：主线程只挂首屏分片，遮罩转场首帧不被 900KB 文档卡住
     void renderMarkdownAsync(doc.text)
       .then((render) => {
@@ -1788,7 +1799,6 @@ async function bootstrap(): Promise<void> {
 
   /** 宿主在下面创建；转场回调只会发生在启动完成之后，所以用可空引用避开声明顺序。 */
   let hostRef: AppHost | null = null;
-
   /** 默认保留完整动效。 */
   function motionLevel(): MotionLevel {
     return 'full';
@@ -2099,6 +2109,15 @@ async function bootstrap(): Promise<void> {
   }
 
   deps.dispatch = (action: StateAction): void => {
+    // PDF 阅读页的 doc/updated（页数回填、进度落库）由这里统一持久化
+    if (action.type === 'doc/updated' && isPdfDoc(action.doc)) {
+      originalDispatch(action);
+      void saveDoc(action.doc).catch((error: unknown) => {
+        console.warn('PDF 文档状态写入失败', error);
+      });
+      return;
+    }
+
     // 主题切换：从最近点击位置圆形扩散（任务书 §4.2）
     if (action.type === 'settings/changed' && action.patch.theme !== undefined) {
       runThemeReveal(motionLevel(), lastPointer, () => originalDispatch(action));
@@ -2266,6 +2285,27 @@ async function bootstrap(): Promise<void> {
     const state = store.getState();
     const doc = selectCurrentDoc(state);
     if (doc === null) return;
+
+    // PDF：进度由 PDF 阅读页按「页码 + 页内比例」给出（见 views/pdfreader.ts）
+    if (isPdfDoc(doc)) {
+      const progress = getActivePdfProgress(doc.id);
+      if (progress === null) return;
+      if (
+        doc.progress !== null
+        && doc.progress.bid === progress.bid
+        && doc.progress.percent === progress.percent
+        && Math.abs(doc.progress.ratio - progress.ratio) < 0.005
+      ) {
+        return;
+      }
+      const updated: Doc = { ...doc, progress };
+      store.dispatch({ type: 'doc/updated', doc: updated });
+      void saveDoc(updated).catch((error: unknown) => {
+        console.warn('PDF 阅读进度写入失败', error);
+      });
+      return;
+    }
+
     const article = root.querySelector<HTMLElement>('[data-testid="article"]');
     if (article === null) return;
 
@@ -2356,7 +2396,10 @@ async function bootstrap(): Promise<void> {
       deps.dispatch({ type: 'nav/tab', tab: 'shelf' });
     },
     createPage: (page, state) => {
-      if (page.kind === 'reader') return createReaderPage(state, deps);
+      if (page.kind === 'reader') {
+        const doc = state.docs.find((d) => d.id === page.docId);
+        return isPdfDoc(doc) ? createPdfReaderPage(state, deps) : createReaderPage(state, deps);
+      }
       if (page.kind === 'editor') return createEditorPage(state, deps, page.docId);
       if (page.tab === 'kit' && KIT_ENABLED) {
         return signaturePage(

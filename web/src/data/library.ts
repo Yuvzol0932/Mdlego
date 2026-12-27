@@ -7,7 +7,7 @@
 
 import type { Doc } from '../core/types';
 import { normalizeLibraryDoc } from '../core/library';
-import { deleteDoc, getAllDocs, putDocs } from './db';
+import { deleteDoc, getAllDocs, putDocs, putPdfBytes } from './db';
 import {
   parseIncomingFile,
   sha256Hex,
@@ -74,6 +74,14 @@ export async function importFiles(files: readonly NativeFile[]): Promise<ImportS
     if (result.duplicate) {
       skippedDuplicates++;
       continue;
+    }
+    if (result.pdfBytes !== undefined) {
+      try {
+        await putPdfBytes(result.doc.id, result.pdfBytes);
+      } catch {
+        failures.push({ name: incoming.name, reason: 'PDF 保存失败，存储空间可能不足' });
+        continue;
+      }
     }
     imported.push(result.doc);
     hashes.add(result.doc.fingerprint?.sha256 ?? '');

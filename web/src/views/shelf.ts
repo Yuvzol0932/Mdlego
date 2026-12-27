@@ -12,6 +12,7 @@
  */
 
 import { collectFacets, filterDocs, isFiltering, type ShelfFilter } from '../core/library';
+import { isPdfDoc } from '../core/pdf';
 import { CARD_STAGGER_MAX } from '../core/motion';
 import { styleSwitchPatch } from '../core/theme';
 import {
@@ -46,7 +47,7 @@ function docsSignature(state: State): string {
   return state.docs
     .map(
       (d) =>
-        `${d.id}|${d.title}|${d.lastReadAt ?? ''}|${d.importedAt}|${d.text.length}|${d.progress?.bid ?? ''}|${d.progress?.percent ?? ''}` +
+        `${d.id}|${d.kind ?? ''}|${d.pageCount ?? ''}|${d.title}|${d.lastReadAt ?? ''}|${d.importedAt}|${d.text.length}|${d.progress?.bid ?? ''}|${d.progress?.percent ?? ''}` +
         // 阶段 E1：标签/文件夹变化要触发重绘（否则筛选条与卡片 meta 不更新）
         `|${(d.tags ?? []).join(',')}|${d.folder ?? ''}|${JSON.stringify(d.cover ?? null)}`,
     )
@@ -105,6 +106,12 @@ function sectionHead(title: string, action: { label: string; testId: string; onC
 /** 封面块（网格/列表/继续阅读共用）。 */
 function coverBlock(doc: Doc, className: string, compact = false): HTMLElement {
   return buildCoverElement(doc, className, { compact });
+}
+
+/** 文档的时长/页数元信息：PDF 显示页数，Markdown 估算阅读时长。 */
+function docLengthLabel(doc: Doc): string {
+  if (isPdfDoc(doc)) return doc.pageCount !== undefined ? `${doc.pageCount} 页` : 'PDF 文档';
+  return `约 ${estimatedMinutes(doc.text)} 分钟`;
 }
 
 /** 细进度条；没有百分比时返回 null（旧数据不猜）。 */
@@ -372,7 +379,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
   }
 
   function gridCard(doc: Doc): HTMLElement {
-    const percentLabel = doc.progress?.percent !== undefined ? `已读 ${doc.progress.percent}%` : `约 ${estimatedMinutes(doc.text)} 分钟`;
+    const percentLabel = doc.progress?.percent !== undefined ? `已读 ${doc.progress.percent}%` : isPdfDoc(doc) ? docLengthLabel(doc) : `约 ${estimatedMinutes(doc.text)} 分钟`;
     const card = el(
       'button',
       {
@@ -415,7 +422,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         el('span', { class: 'book-row__title', text: doc.title }),
         el('span', {
           class: 'book-row__meta',
-          text: `${relativeTime(doc.lastReadAt)} · 约 ${estimatedMinutes(doc.text)} 分钟`,
+          text: `${relativeTime(doc.lastReadAt)} · ${docLengthLabel(doc)}`,
         }),
         progressBar(doc.progress?.percent, `doc-progress-${doc.id}`) ?? el('span', { class: 'progress progress--empty' }),
       ),
@@ -472,8 +479,8 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
         slideShell(
           'hero-slide--import',
           'shelf-hero-import',
-          el('p', { class: 'hero-slide__title', text: '把 Markdown 放进书架' }),
-          el('p', { class: 'hero-slide__sub', text: '支持 .md / .txt，导入后离线可读。' }),
+          el('p', { class: 'hero-slide__title', text: '把文档放进书架' }),
+          el('p', { class: 'hero-slide__sub', text: '支持 .md / .txt / .pdf，导入后离线可读。' }),
           heroImportButton(),
         ),
       );
@@ -524,7 +531,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
             el('p', { class: 'hero-slide__title', text: cont.title }),
             el('p', {
               class: 'hero-slide__sub',
-              text: `${percent === undefined ? '' : `${percent}% · `}约 ${estimatedMinutes(cont.text)} 分钟`,
+              text: `${percent === undefined ? '' : `${percent}% · `}${docLengthLabel(cont)}`,
             }),
             el('button', {
               class: 'hero-slide__hit',
@@ -540,7 +547,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
           'hero-slide--import',
           'shelf-hero-import',
           el('p', { class: 'hero-slide__title', text: '导入新的文档' }),
-          el('p', { class: 'hero-slide__sub', text: '从文件管理器选 .md / .txt，或分享到墨读。' }),
+          el('p', { class: 'hero-slide__sub', text: '从文件管理器选 .md / .txt / .pdf，或分享到墨读。' }),
           heroImportButton(),
         ),
       );
@@ -869,8 +876,8 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
 
   function continueCard(doc: Doc): HTMLElement {
     const percent = doc.progress?.percent;
-    // 旧数据只有位置、没有百分比：显示时长而不是编一个百分数
-    const meta = percent === undefined ? `约 ${estimatedMinutes(doc.text)} 分钟` : `${percent}% · 约 ${estimatedMinutes(doc.text)} 分钟`;
+    // 旧数据只有位置、没有百分比：显示时长/页数而不是编一个百分数
+    const meta = percent === undefined ? docLengthLabel(doc) : `${percent}% · ${docLengthLabel(doc)}`;
     const card = el(
       'button',
       { class: 'continue-card ui-press', type: 'button', 'data-testid': 'continue-open' },
@@ -903,7 +910,7 @@ export function createShelfPage(initial: State, deps: ViewDeps): PageView {
       el('h2', { class: 'shelf-empty__title', text: '书架空着' }),
       el('p', {
         class: 'shelf-empty__hint',
-        text: '点下面的「＋」导入 .md / .txt，或在文件管理器里把笔记分享到墨读。',
+        text: '点下面的「＋」导入 .md / .txt / .pdf，或在文件管理器里把文件分享到墨读。',
       }),
       importBtn,
     );

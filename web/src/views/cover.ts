@@ -10,6 +10,7 @@
  */
 
 import type { CoverPattern, Doc, DocCover } from '../core/types';
+import { isPdfDoc } from '../core/pdf';
 
 /** 可用封面色板数量，与 tokens.css 的 --cover-1..12 一一对应。 */
 export const COVER_COUNT = 12;
@@ -79,6 +80,7 @@ export function coverSubtitle(doc: Doc): string {
   if (folder !== undefined && folder.length > 0) return folder;
   const firstTag = doc.tags?.[0]?.trim();
   if (firstTag !== undefined && firstTag.length > 0) return `#${firstTag}`;
+  if (isPdfDoc(doc)) return doc.pageCount !== undefined ? `PDF · ${doc.pageCount} 页` : 'PDF 文档';
   return `约 ${estimatedMinutes(doc.text)} 分钟`;
 }
 
@@ -149,7 +151,7 @@ export function buildCoverElement(
 
     const folio = document.createElement('span');
     folio.className = 'cover__folio';
-    folio.textContent = 'MD';
+    folio.textContent = isPdfDoc(doc) ? 'PDF' : 'MD';
     el.append(folio);
   }
 

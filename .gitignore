@@ -6,6 +6,9 @@ dist/
 www/
 *.local
 
+# pdfjs runtime assets copied by vite plugin (generated from node_modules)
+web/public/pdfjs/
+
 # android build artifacts (source stays tracked)
 android/.gradle/
 android/build/
