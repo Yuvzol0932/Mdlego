@@ -38,20 +38,37 @@ const SAMPLE_MD = join(ROOT, 'artifacts', '.smoke-sample.md');
 /** 导入用的最小两页 PDF（现场组装，带正确 xref 偏移，避免往仓库塞二进制夹具）。 */
 const SAMPLE_PDF = join(ROOT, 'artifacts', '.smoke-sample.pdf');
 function buildSamplePdf() {
-  const texts = ['Page One', 'Page Two'];
+  const pages = [
+    [
+      [20, 540, 'Chapter One'],
+      [12, 500, 'This is the first paragraph line that continues on the next line'],
+      [12, 484, 'and joins into one readable paragraph for the reflow test.'],
+      [12, 450, '1. First item of the list'],
+      [12, 434, '2. Second item of the list'],
+    ],
+    [
+      [20, 540, 'Chapter Two'],
+      [12, 500, 'The second page has its own heading and body text so the'],
+      [12, 484, 'text reader can show more than one page cleanly.'],
+    ],
+  ];
+  const streams = pages.map((lines) => lines
+    .map(([size, y, text]) => `BT /F1 ${size} Tf 40 ${y} Td (${String(text).replace(/([()\\])/g, '\\$1')}) Tj ET`)
+    .join('\n'));
+  // 对象 1 Catalog、2 Pages，随后每页 (Page, Contents)，最后是字体对象
+  const pageIds = pages.map((_, i) => 3 + i * 2);
+  const fontId = 3 + pages.length * 2;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Kids [${texts.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${texts.length} >>`,
+    `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`,
   ];
-  for (const text of texts) {
-    const stream = `BT /F1 24 Tf 60 300 Td (${text}) Tj ET`;
-    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>');
-    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-  }
+  pages.forEach((_, i) => {
+    const contentId = pageIds[i] + 1;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 600] /Contents ${contentId} 0 R /Resources << /Font << /F1 ${fontId} 0 R >> >> >>`);
+    const stream = streams[i];
+    objects.push(`<< /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream`);
+  });
   objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-  // 上面的模板把两页的 Contents 都写成 4 0 R；按顺序修正为 4 / 6
-  objects[2] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> >>';
-  objects[4] = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>';
 
   let out = '%PDF-1.4\n';
   const offsets = [0];
@@ -930,11 +947,64 @@ async function main() {
       return !!card;
     })()`);
     await sleep(2400);
+    await evaluate(cdp, sid, `(async () => {
+      for (let i = 0; i < 30; i++) {
+        if (document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') === 'text') return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    })()`);
 
+    const textState = await evaluate(cdp, sid, `(() => {
+      const root = document.querySelector('[data-testid="shell"]');
+      const sections = [...document.querySelectorAll('.pdf-text__page')];
+      return {
+        content: root?.getAttribute('data-content') ?? '',
+        layout: root?.getAttribute('data-layout') ?? '',
+        prog: document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? '',
+        sections: sections.length,
+        text: sections.map((s) => s.innerText ?? '').join('\\n'),
+        visibleText: document.querySelector('.pdf-text')?.hidden === false,
+      };
+    })()`);
+    check('PDF 阅读页识别页数', textState.prog.includes('第 1 / 2 页'), textState.prog);
+    check('PDF 自动进入文本重排模式', textState.content === 'text' && textState.visibleText && textState.sections === 2,
+      JSON.stringify({ content: textState.content, visibleText: textState.visibleText, sections: textState.sections }));
+    check('PDF 文本重排：标题与跨行段落正确重建',
+      textState.text.includes('Chapter One')
+      && textState.text.includes('Chapter Two')
+      && textState.text.includes('next line and joins into one readable paragraph')
+      && textState.text.includes('First item of the list'),
+      textState.text.replace(/\n+/g, ' / ').slice(0, 160));
+    await checkLayout(cdp, sid, 'PDF 文本重排（连续滚动）');
+
+    const fontBefore = await evaluate(cdp, sid,
+      `parseFloat(getComputedStyle(document.querySelector('.pdf-text')).fontSize)`);
+    await click(cdp, sid, 'pdf-zoom-in');
+    await sleep(450);
+    const textZoom = await evaluate(cdp, sid, `({
+      label: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+      font: parseFloat(getComputedStyle(document.querySelector('.pdf-text')).fontSize),
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+    })`);
+    check('PDF 文本重排：放大改为字号重排而非放大位图',
+      textZoom.label === '125%' && textZoom.font > fontBefore && textZoom.scrollW <= textZoom.innerW + 1,
+      JSON.stringify({ before: fontBefore, ...textZoom }));
+    await click(cdp, sid, 'pdf-zoom-label');
+    await sleep(350);
+    check('PDF 文本重排：点缩放标签回到 100%', await evaluate(cdp, sid,
+      `document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent === '100%'`) === true);
+
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(300);
+    await click(cdp, sid, 'pdf-content-page');
+    await sleep(1000);
     const pdfState = await evaluate(cdp, sid, `(() => {
       const pages = [...document.querySelectorAll('[data-testid^="pdf-page-"]')];
       const canvas = document.querySelector('[data-testid="pdf-page-1"] canvas');
       return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
         prog: document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? '',
         pageSlots: pages.length,
         rendered: pages.filter((s) => s.getAttribute('data-rendered') === '1').length,
@@ -943,7 +1013,7 @@ async function main() {
         layout: document.querySelector('[data-testid="shell"]')?.getAttribute('data-layout') ?? '',
       };
     })()`);
-    check('PDF 阅读页识别页数', pdfState.prog.includes('第 1 / 2 页'), pdfState.prog);
+    check('PDF 可切回原版页面', pdfState.content === 'page' && pdfState.prog.includes('第 1 / 2 页'), pdfState.content);
     check('PDF 首页画布已渲染', pdfState.pageSlots === 2 && pdfState.rendered >= 1 && pdfState.canvasW > 0,
       JSON.stringify(pdfState));
     await checkLayout(cdp, sid, 'PDF 阅读页（连续滚动）');
@@ -968,6 +1038,43 @@ async function main() {
     check('PDF 单页翻到第 2 页', pdfPage2.includes('第 2 / 2 页'), pdfPage2);
     await checkLayout(cdp, sid, 'PDF 阅读页（单页）');
     await capture(cdp, sid, 'pdf-01-reader-single');
+
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(300);
+    await click(cdp, sid, 'pdf-content-text');
+    await sleep(700);
+    const textSingle = await evaluate(cdp, sid, `(() => {
+      const root = document.querySelector('[data-testid="shell"]');
+      const visible = [...document.querySelectorAll('.pdf-text__page')].filter((s) => !s.hidden);
+      return {
+        content: root?.getAttribute('data-content') ?? '',
+        layout: root?.getAttribute('data-layout') ?? '',
+        prog: document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? '',
+        visiblePages: visible.map((s) => s.getAttribute('data-page')),
+        text: visible.map((s) => s.innerText ?? '').join('\\n'),
+      };
+    })()`);
+    check('PDF 文本重排支持单页模式且保持当前页',
+      textSingle.content === 'text' && textSingle.layout === 'single'
+      && textSingle.visiblePages.length === 1 && textSingle.visiblePages[0] === '2'
+      && textSingle.text.includes('Chapter Two') && textSingle.prog.includes('第 2 / 2 页'),
+      JSON.stringify({ content: textSingle.content, layout: textSingle.layout, visible: textSingle.visiblePages, prog: textSingle.prog }));
+
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(300);
+    await click(cdp, sid, 'pdf-mode-scroll');
+    await sleep(500);
+    const textScroll = await evaluate(cdp, sid, `(() => ({
+      layout: document.querySelector('[data-testid="shell"]')?.getAttribute('data-layout') ?? '',
+      visible: [...document.querySelectorAll('.pdf-text__page')].filter((s) => !s.hidden).length,
+      textAll: [...document.querySelectorAll('.pdf-text__page')].map((s) => s.innerText ?? '').join('\\n'),
+    }))()`);
+    check('PDF 文本重排连续滚动展示全部页面',
+      textScroll.layout === 'scroll' && textScroll.visible === 2
+      && textScroll.textAll.includes('Chapter One') && textScroll.textAll.includes('Chapter Two'),
+      JSON.stringify({ layout: textScroll.layout, visible: textScroll.visible }));
+    await checkLayout(cdp, sid, 'PDF 文本重排（切回连续滚动）');
+    await capture(cdp, sid, 'pdf-02-text-scroll');
 
     await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);
     await sleep(900);

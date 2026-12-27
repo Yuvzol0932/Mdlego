@@ -35,9 +35,9 @@ export function parsePdfPageBid(bid: string): number | null {
 }
 
 /** 限制缩放倍率在允许范围内。 */
-export function clampPdfZoom(zoom: number): number {
+export function clampPdfZoom(zoom: number, max = PDF_ZOOM_MAX): number {
   if (!Number.isFinite(zoom)) return 1;
-  return Math.min(PDF_ZOOM_MAX, Math.max(PDF_ZOOM_MIN, zoom));
+  return Math.min(max, Math.max(PDF_ZOOM_MIN, zoom));
 }
 
 /** 按步进放大/缩小，并消除浮点尾差。 */

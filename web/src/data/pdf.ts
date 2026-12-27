@@ -11,6 +11,7 @@
  */
 
 import { getPdfBytes } from './db';
+import type { PdfPageTextInput, PdfTextSpan } from '../core/pdf-text';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 /** 单页尺寸（PDF 点，1/72 英寸）。 */
@@ -31,6 +32,8 @@ export interface PdfDocumentHandle {
   pageSize(page: number): Promise<PdfPageInfo>;
   /** 把第 page 页（1-based）渲染进 canvas；scale 为 CSS 像素 / PDF 点。 */
   renderPage(page: number, canvas: HTMLCanvasElement, scale: number, rotation?: number): PdfRender;
+  /** 提取第 page 页（1-based）的定位文本片段（用于重排阅读模式）。 */
+  pageText(page: number): Promise<PdfPageTextInput>;
   destroy(): void;
 }
 
@@ -75,6 +78,77 @@ function humanizePdfError(error: unknown): Error {
  */
 const canvasQueue = new WeakMap<HTMLCanvasElement, Promise<void>>();
 
+interface RawTextItem {
+  readonly str: string;
+  readonly transform: readonly number[];
+  readonly width: number;
+  readonly height: number;
+  readonly hasEOL: boolean;
+}
+
+/** 把 pdf.js 的 TextItem | TextMarkedContent 收敛成只含我们关心的字段的普通对象。 */
+function asRawTextItem(item: unknown): RawTextItem | null {
+  if (typeof item !== 'object' || item === null) return null;
+  const record = item as Record<string, unknown>;
+  const str = record['str'];
+  if (typeof str !== 'string') return null;
+  const rawTransform = record['transform'];
+  const transform = Array.isArray(rawTransform)
+    ? rawTransform.map((value) => (typeof value === 'number' && Number.isFinite(value) ? value : 0))
+    : [1, 0, 0, 1, 0, 0];
+  const width = typeof record['width'] === 'number' && Number.isFinite(record['width']) ? record['width'] : 0;
+  const height = typeof record['height'] === 'number' && Number.isFinite(record['height']) ? record['height'] : 0;
+  return { str, transform, width, height, hasEOL: record['hasEOL'] === true };
+}
+
+/** 提取一页的文本片段：把 PDF 坐标系（左下原点）映射成视口坐标系（左上原点、scale=1）。 */
+async function extractPageText(proxy: PDFPageProxy, page: number): Promise<PdfPageTextInput> {
+  const viewport = proxy.getViewport({ scale: 1, rotation: 0 });
+  const content = await proxy.getTextContent();
+  const matrix = viewport.transform;
+  const m0 = matrix[0] ?? 1;
+  const m1 = matrix[1] ?? 0;
+  const m2 = matrix[2] ?? 0;
+  const m3 = matrix[3] ?? 0;
+  const m4 = matrix[4] ?? 0;
+  const m5 = matrix[5] ?? 0;
+  const mapPoint = (px: number, py: number): { x: number; y: number } => ({
+    x: m0 * px + m2 * py + m4,
+    y: m1 * px + m3 * py + m5,
+  });
+
+  const spans: PdfTextSpan[] = [];
+  for (const rawItem of content.items) {
+    const item = asRawTextItem(rawItem);
+    if (item === null || item.str.length === 0) continue;
+    const t = item.transform;
+    const a = t[0] ?? 1;
+    const b = t[1] ?? 0;
+    const c = t[2] ?? 0;
+    const d = t[3] ?? 1;
+    const e = t[4] ?? 0;
+    const f = t[5] ?? 0;
+    const width = Math.max(0, item.width);
+    const fontHeight = Math.hypot(c, d) || Math.hypot(a, b) || item.height || 10;
+    const p0 = mapPoint(e, f);
+    const p1 = mapPoint(e + width, f);
+    const p2 = mapPoint(e, f + fontHeight);
+    const x = Math.min(p0.x, p1.x, p2.x);
+    const y = Math.min(p0.y, p1.y, p2.y);
+    const maxX = Math.max(p0.x, p1.x, p2.x);
+    const maxY = Math.max(p0.y, p1.y, p2.y);
+    spans.push({
+      text: item.str,
+      x,
+      y,
+      width: Math.max(0, maxX - x),
+      height: Math.max(1, maxY - y),
+      hasEOL: item.hasEOL,
+    });
+  }
+  return { page, width: viewport.width, height: viewport.height, spans };
+}
+
 /** 打开一篇 PDF（读取 IndexedDB 中的原始字节）。 */
 export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle> {
   const bytes = await getPdfBytes(docId);
@@ -103,6 +177,7 @@ export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle>
 
   let destroyed = false;
   const pageCache = new Map<number, Promise<PDFPageProxy>>();
+  const textCache = new Map<number, Promise<PdfPageTextInput>>();
   const maxPage = Math.max(1, doc.numPages);
 
   const getPage = (page: number): Promise<PDFPageProxy> => {
@@ -123,6 +198,16 @@ export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle>
       const proxy = await getPage(page);
       const viewport = proxy.getViewport({ scale: 1, rotation: 0 });
       return { width: viewport.width, height: viewport.height };
+    },
+
+    pageText(page: number): Promise<PdfPageTextInput> {
+      const index = Math.min(maxPage, Math.max(1, Math.floor(page)));
+      const cached = textCache.get(index);
+      if (cached !== undefined) return cached;
+      const task = getPage(index).then((proxy) => extractPageText(proxy, index));
+      textCache.set(index, task);
+      void task.catch(() => textCache.delete(index));
+      return task;
     },
 
     renderPage(page: number, canvas: HTMLCanvasElement, scale: number, rotation = 0): PdfRender {
@@ -184,6 +269,7 @@ export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle>
       if (destroyed) return;
       destroyed = true;
       pageCache.clear();
+      textCache.clear();
       void destroyDocument().catch(() => undefined);
     },
   };

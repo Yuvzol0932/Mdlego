@@ -12,13 +12,13 @@
   padding: 0;
 }
 
-/* 单页模式：锁定在一屏内，由脚本接管平移与翻页手势 */
-.pdf-reader[data-layout='single'] {
+/* 单页模式：锁定在一屏内，由脚本接管平移与翻页手势（仅原版页面） */
+.pdf-reader[data-content='page'][data-layout='single'] {
   height: 100vh;
   overflow: hidden;
 }
 
-.pdf-reader[data-layout='single'] .pdf-main {
+.pdf-reader[data-content='page'][data-layout='single'] .pdf-main {
   overflow: hidden;
 }
 
@@ -37,7 +37,7 @@
   user-select: none;
 }
 
-.pdf-reader[data-layout='single'] .pdf-stage {
+.pdf-reader[data-content='page'][data-layout='single'] .pdf-stage {
   height: 100%;
   min-height: 0;
   justify-content: center;
@@ -55,7 +55,7 @@
   will-change: transform;
 }
 
-.pdf-reader[data-layout='single'] .pdf-pages {
+.pdf-reader[data-content='page'][data-layout='single'] .pdf-pages {
   justify-content: center;
   max-height: 100%;
 }
@@ -168,3 +168,116 @@
 .pdf-nav--prev .icon {
   transform: rotate(180deg);
 }
+
+/* ── 文本重排模式 ─────────────────────────────── */
+/* 把 PDF 文字层重建为可重排的段落流：缩放只改变字号，由浏览器重新折行。 */
+
+.pdf-reader[data-content='text'] .pdf-stage {
+  display: block;
+  min-height: calc(100vh - 65px - var(--safe-top));
+  padding: 0;
+  touch-action: pan-y;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.pdf-reader[data-content='text'] .pdf-pages {
+  display: none;
+}
+
+.pdf-text {
+  position: relative;
+  display: block;
+  color: var(--ink);
+  font-family: var(--font-body-active);
+  font-size: calc(var(--fs-body) * var(--pdf-text-scale, 1));
+  line-height: var(--lh-body);
+  text-align: start;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.pdf-text__body {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: var(--sp-4) var(--sp-4) calc(84px + var(--safe-bottom));
+}
+
+.pdf-text__page {
+  min-height: 1px;
+}
+
+.pdf-text__page + .pdf-text__page {
+  margin-top: var(--sp-5);
+  padding-top: var(--sp-5);
+  border-top: var(--hairline-width) solid var(--rule);
+}
+
+.pdf-text__heading {
+  margin: var(--sp-5) 0 var(--sp-2);
+  color: var(--ink);
+  font-weight: 700;
+  line-height: var(--lh-tight);
+}
+
+.pdf-text__heading:first-child {
+  margin-top: 0;
+}
+
+.pdf-text__heading[data-level='1'] {
+  font-size: 1.6em;
+}
+
+.pdf-text__heading[data-level='2'] {
+  font-size: 1.32em;
+}
+
+.pdf-text__heading[data-level='3'] {
+  font-size: 1.14em;
+}
+
+.pdf-text__para,
+.pdf-text__list,
+.pdf-text__row {
+  margin: 0 0 0.85em;
+  min-width: 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+
+.pdf-text__list {
+  padding-left: 1.5em;
+  text-indent: -1.2em;
+}
+
+.pdf-text__row {
+  padding: var(--sp-1) var(--sp-2);
+  border-left: var(--rule-strong-width) solid var(--rule);
+  color: var(--ink-soft);
+  font-size: 0.94em;
+  line-height: 1.7;
+}
+
+.pdf-text__page > :last-child {
+  margin-bottom: 0;
+}
+
+.pdf-text__fallback {
+  margin: 0;
+}
+
+.pdf-text__fallback-cap {
+  margin: var(--sp-2) 0 var(--sp-4);
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui-desc);
+  line-height: var(--lh-tight);
+  text-align: center;
+}
+
+.pdf-text__fallback .pdf-canvas {
+  border-radius: var(--r-sm);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow-raised);
+}
+

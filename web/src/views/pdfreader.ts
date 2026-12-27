@@ -27,16 +27,22 @@ import {
   PDF_ZOOM_MIN,
 } from '../core/pdf';
 import { openPdfDocument, type PdfDocumentHandle, type PdfPageInfo, type PdfRender } from '../data/pdf';
+import { extractPdfReflow } from '../data/pdftext';
+import type { PdfReflowDocument, PdfTextBlock } from '../core/pdf-text';
 import { el, icon, type PageView, type ViewDeps } from './app';
-import type { MenuSpec } from './menu';
+import type { MenuItem, MenuSpec } from './menu';
 
 type PdfLayout = 'scroll' | 'single';
+/** 原版页面（位图缩放平移） / 文本重排（提取文字按排版流式阅读）。 */
+type PdfContentMode = 'page' | 'text';
 
 const DOUBLE_TAP_MS = 280;
 const TAP_SLOP = 8;
 const SWIPE_THRESHOLD = 60;
 /** 连续滚动时视口外多预渲染半屏，滑动时不露白。 */
 const RENDER_BUFFER_RATIO = 0.5;
+/** 文本重排模式的字号缩放上限（相对 100%）。 */
+const TEXT_ZOOM_MAX = 2.5;
 
 /** 当前挂载的 PDF 阅读页进度读取器；main.ts 在保存进度时调用。 */
 let activePdfProgress: { readonly docId: string; readonly get: () => ReadProgress | null } | null = null;
@@ -91,8 +97,9 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
 
   // ── 阅读区 ──
   const pages = el('div', { class: 'pdf-pages', 'data-testid': 'pdf-pages' });
+  const textRoot = el('div', { class: 'pdf-text', 'data-testid': 'pdf-text', hidden: '' });
   const status = el('p', { class: 'pdf-status', 'data-testid': 'pdf-status', text: '正在打开 PDF…' });
-  const stage = el('div', { class: 'pdf-stage', 'data-testid': 'pdf-stage' }, pages, status);
+  const stage = el('div', { class: 'pdf-stage', 'data-testid': 'pdf-stage' }, pages, textRoot, status);
   const main = el('main', { class: 'main main--reader pdf-main' }, stage);
 
   // ── 阅读底栏 ──
@@ -182,6 +189,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       'data-bars': 'shown',
       'data-immersive': '0',
       'data-layout': 'scroll',
+      'data-content': 'page',
     },
     header,
     main,
@@ -217,6 +225,19 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   let offsets: number[] = [];
   let heights: number[] = [];
   let pagesTopDoc = 0;
+
+  // ── 文本重排模式状态 ──
+  let contentMode: PdfContentMode = 'page';
+  let reflow: PdfReflowDocument | null = null;
+  let reflowToken = 0;
+  /** 用户是否已手动选择过版式（手动选择后，异步提取完成不再自动切换）。 */
+  let userChoseMode = false;
+  let textBody: HTMLElement | null = null;
+  let textSections: HTMLElement[] = [];
+  const textFallbackCanvases = new Map<number, HTMLCanvasElement>();
+  const textFallbackRendered = new Map<number, number>();
+  const textFallbackPending = new Map<number, number>();
+  const textFallbackTasks = new Map<number, PdfRender>();
 
   let scrollRaf = 0;
   let resizeRaf = 0;
@@ -329,38 +350,55 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   }
 
   /**
-   * `.pdf-pages` 顶部在滚动内容坐标系里的位置。
+   * 容器顶部在滚动内容坐标系里的位置（原版页面槽位与文本重排容器共用）。
    * 遮罩层带 FLIP 缩放时 getBoundingClientRect 是视觉坐标，需要按视觉比例换算回布局坐标。
    */
-  function measurePagesTop(): number {
+  function measureTopOf(container: HTMLElement): number {
     const mask = maskScroller();
-    if (mask === null) return pages.getBoundingClientRect().top + window.scrollY;
+    if (mask === null) return container.getBoundingClientRect().top + window.scrollY;
     const layerRect = mask.getBoundingClientRect();
     const pageRect = pageRoot.getBoundingClientRect();
     const scale = pageRoot.offsetWidth > 0 && pageRect.width > 0 ? pageRect.width / pageRoot.offsetWidth : 1;
     const safeScale = scale > 0 ? scale : 1;
-    return mask.scrollTop + (pages.getBoundingClientRect().top - layerRect.top) / safeScale;
+    return mask.scrollTop + (container.getBoundingClientRect().top - layerRect.top) / safeScale;
   }
 
   function measureOffsets(): void {
     offsets = [];
     heights = [];
+    if (contentMode === 'text') {
+      for (let i = 0; i < textSections.length; i += 1) {
+        const section = textSections[i];
+        if (section === undefined) continue;
+        offsets.push(section.offsetTop);
+        heights.push(section.offsetHeight);
+      }
+      pagesTopDoc = measureTopOf(textRoot);
+      return;
+    }
     for (let i = 0; i < slots.length; i += 1) {
       const slot = slots[i];
       if (slot === undefined) continue;
       offsets.push(slot.offsetTop);
       heights.push(slot.offsetHeight);
     }
-    pagesTopDoc = measurePagesTop();
+    pagesTopDoc = measureTopOf(pages);
   }
 
   // ── 进度 ──
-  function progressNow(): ReadProgress | null {
+  /** 按顶栏下沿基准线，从缓存的页面偏移数组求当前页码与页内比例。 */
+  function progressAtBaseline(): ReadProgress | null {
     if (pageCount <= 0) return null;
-    if (layout === 'single') return pdfProgress(currentSingle, 0, pageCount);
-    if (offsets.length !== pageCount || pageCount === 0) return pdfProgress(1, 0, pageCount);
+    if (offsets.length !== pageCount) return pdfProgress(1, 0, pageCount);
     // 基准线：顶栏下沿所在的文档位置（与 Markdown 阅读页的持久化基准一致）
     const anchorRel = scrollTopNow() + header.offsetHeight - pagesTopDoc;
+    if (layout === 'single') {
+      const idx = Math.max(0, Math.min(pageCount - 1, currentSingle - 1));
+      const top = offsets[idx] ?? 0;
+      const height = Math.max(1, heights[idx] ?? 1);
+      const ratio = contentMode === 'text' ? Math.max(0, Math.min(1, (anchorRel - top) / height)) : 0;
+      return pdfProgress(idx + 1, ratio, pageCount);
+    }
     const first = offsets[0] ?? 0;
     if (anchorRel <= first) return pdfProgress(1, 0, pageCount);
     let lo = 0;
@@ -381,12 +419,20 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     return pdfProgress(idx + 1, ratio, pageCount);
   }
 
+  function progressNow(): ReadProgress | null {
+    if (pageCount <= 0) return null;
+    // 原版页面的单页模式锁在一屏内，没有页内滚动
+    if (contentMode === 'page' && layout === 'single') return pdfProgress(currentSingle, 0, pageCount);
+    return progressAtBaseline();
+  }
+
   function scrollToAnchor(anchor: ReadProgress | null): void {
     if (pageCount === 0) return;
     const { page, ratio } = readPdfProgress(anchor, pageCount);
     if (layout === 'single') {
       currentSingle = page;
-      return;
+      // 文本重排的单页仍可纵向滚动，按页内比例定位；原版页面单页锁屏无需滚动
+      if (contentMode !== 'text') return;
     }
     const idx = page - 1;
     const top = offsets[idx] ?? 0;
@@ -482,8 +528,206 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     })();
   }
 
+  function releaseAllPageRenders(): void {
+    for (let i = 0; i < slots.length; i += 1) {
+      cancelRender(i);
+      renderedScales[i] = 0;
+      const canvas = canvases[i];
+      if (canvas !== undefined) {
+        canvas.width = 0;
+        canvas.height = 0;
+        canvas.style.width = '';
+        canvas.style.height = '';
+      }
+      slots[i]?.removeAttribute('data-rendered');
+    }
+  }
+
+  // ── 文本重排 DOM 与回退页渲染 ──
+  function appendTextBlocks(section: HTMLElement, blocks: readonly PdfTextBlock[]): void {
+    for (const block of blocks) {
+      if (block.kind === 'heading') {
+        const level = block.level ?? 3;
+        if (level === 1) {
+          section.append(el('h2', { class: 'pdf-text__heading', 'data-level': '1', text: block.text }));
+        } else if (level === 2) {
+          section.append(el('h3', { class: 'pdf-text__heading', 'data-level': '2', text: block.text }));
+        } else {
+          section.append(el('h4', { class: 'pdf-text__heading', 'data-level': '3', text: block.text }));
+        }
+      } else if (block.kind === 'list') {
+        section.append(el('p', { class: 'pdf-text__list', text: block.text }));
+      } else if (block.kind === 'row') {
+        section.append(el('p', { class: 'pdf-text__row', text: block.text }));
+      } else {
+        section.append(el('p', { class: 'pdf-text__para', text: block.text }));
+      }
+    }
+  }
+
+  function buildTextDom(doc: PdfReflowDocument): void {
+    cancelAllTextFallbacks();
+    for (const page of [...textFallbackRendered.keys()]) releaseTextFallback(page);
+    textFallbackCanvases.clear();
+    textFallbackRendered.clear();
+    textFallbackPending.clear();
+    textSections = [];
+    const body = el('article', { class: 'pdf-text__body' });
+    for (const page of doc.pages) {
+      const section = el('section', {
+        class: 'pdf-text__page',
+        'data-page': String(page.page),
+        'data-testid': `pdf-text-page-${page.page}`,
+      });
+      if (page.kind === 'text') {
+        appendTextBlocks(section, page.blocks);
+      } else {
+        const canvas = el('canvas', { class: 'pdf-canvas' });
+        const reason = page.reason === 'garbled'
+          ? '文字层编码异常，已按原版显示'
+          : page.reason === 'diagram'
+            ? '复杂图示，已按原版显示'
+            : page.reason === 'empty'
+              ? '无文字层，已按原版显示'
+              : '扫描页，已按原版显示';
+        section.append(
+          el(
+            'figure',
+            { class: 'pdf-text__fallback', 'data-testid': `pdf-text-fallback-${page.page}` },
+            canvas,
+            el('figcaption', { class: 'pdf-text__fallback-cap', text: `第 ${page.page} 页 · ${reason}` }),
+          ),
+        );
+        textFallbackCanvases.set(page.page, canvas);
+      }
+      textSections.push(section);
+      body.append(section);
+    }
+    textBody = body;
+    textRoot.replaceChildren(body);
+  }
+
+  function textContentWidth(): number {
+    if (textBody === null) return 0;
+    const style = getComputedStyle(textBody);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    return Math.max(120, textBody.clientWidth - padX);
+  }
+
+  /** 回退页画布未渲染前先占住与纸张同比例的高度，避免进度测量/滚动跳动。 */
+  function ensureFallbackPlaceholders(): void {
+    const width = textContentWidth();
+    if (width <= 0) return;
+    for (const [page, canvas] of textFallbackCanvases) {
+      const info = pageSizeOf(page);
+      const height = info.width > 0 ? Math.round(width * (info.height / info.width)) : Math.round(width * 1.3);
+      const widthPx = `${width}px`;
+      const heightPx = `${height}px`;
+      if (canvas.style.width !== widthPx) canvas.style.width = widthPx;
+      if (canvas.style.height !== heightPx) canvas.style.height = heightPx;
+    }
+  }
+
+  function cancelTextFallback(page: number): void {
+    const task = textFallbackTasks.get(page);
+    textFallbackTasks.delete(page);
+    textFallbackPending.delete(page);
+    task?.cancel();
+  }
+
+  function cancelAllTextFallbacks(): void {
+    for (const page of [...textFallbackTasks.keys()]) cancelTextFallback(page);
+    for (const page of [...textFallbackPending.keys()]) cancelTextFallback(page);
+  }
+
+  function releaseTextFallback(page: number): void {
+    cancelTextFallback(page);
+    if (!textFallbackRendered.has(page)) return;
+    textFallbackRendered.delete(page);
+    const canvas = textFallbackCanvases.get(page);
+    if (canvas !== undefined) {
+      // 保留 CSS 尺寸，避免释放像素缓冲后页面高度塌陷导致滚动位置跳动
+      canvas.width = 1;
+      canvas.height = 1;
+    }
+    textSections[page - 1]?.removeAttribute('data-rendered');
+  }
+
+  function releaseStaleTextFallbacks(): void {
+    const width = textContentWidth();
+    if (width <= 0) return;
+    for (const [page, renderedWidth] of [...textFallbackRendered.entries()]) {
+      if (Math.abs(renderedWidth - width) > 2) releaseTextFallback(page);
+    }
+  }
+
+  function renderTextFallbackIfNeeded(page: number): void {
+    const canvas = textFallbackCanvases.get(page);
+    if (canvas === undefined || handle === null) return;
+    const width = textContentWidth();
+    if (width <= 0) return;
+    if (textFallbackRendered.get(page) === width || textFallbackPending.get(page) === width) return;
+    cancelTextFallback(page);
+    textFallbackPending.set(page, width);
+    void (async () => {
+      try {
+        const engine = handle;
+        if (engine === null || destroyed) return;
+        const info = await engine.pageSize(page);
+        if (destroyed || handle !== engine || textFallbackPending.get(page) !== width) return;
+        const scale = fitWidthScale(info.width, textContentWidth());
+        const task = engine.renderPage(page, canvas, scale);
+        textFallbackTasks.set(page, task);
+        await task.promise;
+        if (destroyed || handle !== engine) return;
+        textFallbackTasks.delete(page);
+        textFallbackPending.delete(page);
+        textFallbackRendered.set(page, width);
+        textSections[page - 1]?.setAttribute('data-rendered', '1');
+        measureOffsets();
+        paintProgress();
+      } catch {
+        if (textFallbackPending.get(page) === width) {
+          textFallbackPending.delete(page);
+          textFallbackTasks.delete(page);
+        }
+      }
+    })();
+  }
+
+  function renderVisibleText(): void {
+    releaseStaleTextFallbacks();
+    if (layout === 'single') {
+      for (const page of [...textFallbackRendered.keys()]) {
+        if (page !== currentSingle) releaseTextFallback(page);
+      }
+      renderTextFallbackIfNeeded(currentSingle);
+      return;
+    }
+    const viewTop = scrollTopNow() - pagesTopDoc;
+    const viewBottom = viewTop + window.innerHeight;
+    const buffer = window.innerHeight * RENDER_BUFFER_RATIO;
+    const visible = new Set<number>();
+    for (let i = 0; i < textSections.length; i += 1) {
+      const top = offsets[i] ?? 0;
+      const bottom = top + Math.max(1, heights[i] ?? 1);
+      if (bottom < viewTop - buffer) continue;
+      if (top > viewBottom + buffer) break;
+      visible.add(i + 1);
+    }
+    for (const page of visible) renderTextFallbackIfNeeded(page);
+    for (const page of [...textFallbackRendered.keys()]) {
+      if (!visible.has(page)) releaseTextFallback(page);
+    }
+  }
+
   function renderVisible(): void {
-    if (handle === null || pageCount === 0 || slots.length === 0) return;
+    if (handle === null || pageCount === 0) return;
+    if (contentMode === 'text') {
+      renderVisibleText();
+      return;
+    }
+    if (slots.length === 0) return;
     const scale = lastScale;
     if (layout === 'single') {
       const keep = new Set<number>([currentSingle]);
@@ -514,7 +758,17 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   }
 
   // ── 布局与界面状态 ──
+  function maxZoom(): number {
+    return contentMode === 'text' ? TEXT_ZOOM_MAX : PDF_ZOOM_MAX;
+  }
+
   function updateZoomUi(): void {
+    if (contentMode === 'text') {
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      zoomOutBtn.disabled = zoom <= PDF_ZOOM_MIN + 0.001;
+      zoomInBtn.disabled = zoom >= TEXT_ZOOM_MAX - 0.001;
+      return;
+    }
     zoomLabel.textContent = fitPage ? '整页' : `${Math.round(zoom * 100)}%`;
     zoomOutBtn.disabled = !fitPage && zoom <= PDF_ZOOM_MIN + 0.001;
     zoomInBtn.disabled = !fitPage && zoom >= PDF_ZOOM_MAX - 0.001;
@@ -525,7 +779,33 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     nextBtn.hidden = layout !== 'single' || currentSingle >= pageCount;
   }
 
+  function layoutTextNow(render: boolean): void {
+    pages.hidden = true;
+    textRoot.hidden = false;
+    textRoot.style.setProperty('--pdf-text-scale', String(zoom));
+    textRoot.setAttribute('data-layout', layout);
+    for (let i = 0; i < textSections.length; i += 1) {
+      const section = textSections[i];
+      if (section === undefined) continue;
+      section.hidden = layout === 'single' ? i + 1 !== currentSingle : false;
+    }
+    ensureFallbackPlaceholders();
+    updateZoomUi();
+    updateNavButtons();
+    measureOffsets();
+    if (render) renderVisible();
+    paintProgress();
+  }
+
   function layoutNow(render: boolean): void {
+    pageRoot.setAttribute('data-layout', layout);
+    pageRoot.setAttribute('data-content', contentMode);
+    if (contentMode === 'text') {
+      layoutTextNow(render);
+      return;
+    }
+    pages.hidden = false;
+    textRoot.hidden = true;
     lastScale = currentScale();
     for (let i = 0; i < slots.length; i += 1) {
       const slot = slots[i];
@@ -536,7 +816,6 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       slot.style.height = `${Math.max(1, Math.floor(info.height * lastScale))}px`;
       slot.hidden = layout === 'single' ? page !== currentSingle : false;
     }
-    pageRoot.setAttribute('data-layout', layout);
     clampPan();
     applyTransform();
     updateZoomUi();
@@ -550,6 +829,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     if (layout === 'single') {
       currentSingle = readPdfProgress(anchor, pageCount).page;
       layoutNow(false);
+      scrollToAnchor(anchor);
       renderVisible();
       paintProgress();
       return;
@@ -560,9 +840,48 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     paintProgress();
   }
 
+  /** 在原版页面与文本重排之间切换；manual=false 为提取完成后的自动切换。 */
+  function switchContentMode(next: PdfContentMode, manual: boolean): void {
+    if (contentMode === next) return;
+    if (next === 'text' && reflow === null) {
+      if (manual) deps.toast('正在提取文字，请稍候');
+      return;
+    }
+    const anchor = progressNow();
+    if (manual) userChoseMode = true;
+    contentMode = next;
+    tx = 0;
+    ty = 0;
+    zoom = 1;
+    if (next === 'text') {
+      if (textBody === null && reflow !== null) buildTextDom(reflow);
+      releaseAllPageRenders();
+      pages.hidden = true;
+      textRoot.hidden = false;
+      fitPage = false;
+    } else {
+      cancelAllTextFallbacks();
+      for (const page of [...textFallbackRendered.keys()]) releaseTextFallback(page);
+      textRoot.hidden = true;
+      pages.hidden = false;
+      fitPage = layout === 'single';
+    }
+    const target = readPdfProgress(anchor, pageCount);
+    if (layout === 'single' && next === 'text') currentSingle = target.page;
+    layoutNow(false);
+    if (next === 'page' && layout === 'single') scrollToY(0);
+    else scrollToAnchor(anchor);
+    renderVisible();
+    paintProgress();
+  }
+
   // ── 缩放 / 模式 / 翻页 ──
   function setFit(nextFitPage: boolean): void {
     if (pageCount === 0) return;
+    if (contentMode === 'text') {
+      resetZoom();
+      return;
+    }
     const anchor = progressNow();
     fitPage = nextFitPage;
     zoom = 1;
@@ -574,6 +893,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function adjustZoom(direction: 1 | -1): void {
     if (pageCount === 0) return;
     const anchor = progressNow();
+    if (contentMode === 'text') {
+      zoom = Math.min(TEXT_ZOOM_MAX, stepPdfZoom(zoom, direction));
+      tx = 0;
+      ty = 0;
+      relayoutPreserving(anchor);
+      return;
+    }
     if (fitPage) {
       const fitW = fitWidthScale(baseSize.width, availableBox().width);
       const relative = fitW > 0 ? lastScale / fitW : 1;
@@ -604,16 +930,16 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     layout = next;
     tx = 0;
     ty = 0;
+    if (contentMode === 'page') zoom = 1;
     if (next === 'single') {
-      fitPage = true;
-      zoom = 1;
+      fitPage = contentMode === 'page';
       currentSingle = readPdfProgress(anchor, pageCount).page;
     } else {
       fitPage = false;
-      zoom = 1;
     }
     layoutNow(false);
-    if (next === 'scroll') scrollToAnchor(anchor);
+    if (next === 'single' && contentMode === 'page') scrollToY(0);
+    else scrollToAnchor(anchor);
     renderVisible();
     paintProgress();
   }
@@ -625,6 +951,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     currentSingle = next;
     tx = 0;
     ty = 0;
+    if (contentMode === 'text') scrollToY(0);
     layoutNow(true);
     paintProgress();
   }
@@ -632,6 +959,14 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function toggleDoubleTapZoom(): void {
     if (pageCount === 0) return;
     const anchor = progressNow();
+    if (contentMode === 'text') {
+      zoom = zoom > 1.02 ? 1 : 1.5;
+      fitPage = false;
+      tx = 0;
+      ty = 0;
+      relayoutPreserving(anchor);
+      return;
+    }
     if (isZoomed()) {
       fitPage = layout === 'single';
       zoom = 1;
@@ -684,26 +1019,42 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   // ── 菜单 ──
   function openModeMenu(): void {
     if (pageCount === 0) return;
-    const spec: MenuSpec = {
-      variant: 'sheet',
-      title: '阅读模式',
-      items: [
-        {
-          id: 'pdf-mode-scroll',
-          testId: 'pdf-mode-scroll',
-          label: '连续滚动',
-          icon: 'list',
-          checked: layout === 'scroll',
-          onSelect: () => setLayout('scroll'),
-        },
-        {
-          id: 'pdf-mode-single',
-          testId: 'pdf-mode-single',
-          label: '单页阅读',
-          icon: 'book',
-          checked: layout === 'single',
-          onSelect: () => setLayout('single'),
-        },
+    const items: MenuItem[] = [
+      {
+        id: 'pdf-content-text',
+        testId: 'pdf-content-text',
+        label: '文本重排',
+        icon: 'type',
+        checked: contentMode === 'text',
+        onSelect: () => switchContentMode('text', true),
+      },
+      {
+        id: 'pdf-content-page',
+        testId: 'pdf-content-page',
+        label: '原版页面',
+        icon: 'image',
+        checked: contentMode === 'page',
+        onSelect: () => switchContentMode('page', true),
+      },
+      {
+        id: 'pdf-mode-scroll',
+        testId: 'pdf-mode-scroll',
+        label: '连续滚动',
+        icon: 'list',
+        checked: layout === 'scroll',
+        onSelect: () => setLayout('scroll'),
+      },
+      {
+        id: 'pdf-mode-single',
+        testId: 'pdf-mode-single',
+        label: '单页阅读',
+        icon: 'book',
+        checked: layout === 'single',
+        onSelect: () => setLayout('single'),
+      },
+    ];
+    if (contentMode === 'page') {
+      items.push(
         {
           id: 'pdf-fit-width',
           testId: 'pdf-fit-width',
@@ -720,7 +1071,12 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
           checked: fitPage,
           onSelect: () => setFit(true),
         },
-      ],
+      );
+    }
+    const spec: MenuSpec = {
+      variant: 'sheet',
+      title: '阅读模式',
+      items,
     };
     deps.openMenu(spec);
   }
@@ -786,6 +1142,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   }
 
   function canPan(): boolean {
+    if (contentMode === 'text') return false;
     if (layout === 'single') {
       const info = pageSizeOf(currentSingle);
       const box = availableBox();
@@ -831,6 +1188,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     pinchRaf = requestAnimationFrame(() => {
       pinchRaf = 0;
       if (pinch === null || pageCount === 0) return;
+      if (contentMode === 'text') {
+        textRoot.style.setProperty('--pdf-text-scale', String(zoom));
+        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        zoomOutBtn.disabled = zoom <= PDF_ZOOM_MIN + 0.001;
+        zoomInBtn.disabled = zoom >= TEXT_ZOOM_MAX - 0.001;
+        return;
+      }
       layoutNow(false);
     });
   }
@@ -843,7 +1207,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       const dist = Math.hypot((a?.x ?? 0) - (b?.x ?? 0), (a?.y ?? 0) - (b?.y ?? 0));
       if (pinch.dist > 0) {
         fitPage = false;
-        zoom = clampPdfZoom((dist / pinch.dist) * pinch.zoom);
+        zoom = clampPdfZoom((dist / pinch.dist) * pinch.zoom, maxZoom());
         applyPinch();
       }
       return;
@@ -925,6 +1289,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
 
   // ── 加载 / 销毁 ──
   function destroyHandle(): void {
+    cancelAllTextFallbacks();
     for (let i = 0; i < slots.length; i += 1) cancelRender(i);
     renderTasks = [];
     handle?.destroy();
@@ -934,7 +1299,22 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function init(docId: string): void {
     loadedDocId = docId;
     const token = (loadToken += 1);
+    reflowToken += 1;
     destroyHandle();
+    contentMode = 'page';
+    reflow = null;
+    userChoseMode = false;
+    cancelAllTextFallbacks();
+    for (const page of [...textFallbackRendered.keys()]) releaseTextFallback(page);
+    textFallbackCanvases.clear();
+    textFallbackRendered.clear();
+    textFallbackPending.clear();
+    textFallbackTasks.clear();
+    textSections = [];
+    textBody = null;
+    textRoot.replaceChildren();
+    textRoot.hidden = true;
+    pages.hidden = false;
     pageCount = 0;
     pageSizes.clear();
     baseSize = { width: 595, height: 842 };
@@ -978,6 +1358,23 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         if (saved !== null) scrollToAnchor(saved);
         renderVisible();
         paintProgress();
+
+        // 后台提取文字层：整篇可用且有文字层时自动进入文本重排
+        const extractToken = (reflowToken += 1);
+        void extractPdfReflow(docId, engine, pageCount, () => (
+          destroyed || token !== loadToken || extractToken !== reflowToken || handle !== engine
+        ))
+          .then((doc) => {
+            if (destroyed || token !== loadToken || extractToken !== reflowToken || handle !== engine) return;
+            reflow = doc;
+            if (doc.usable && !userChoseMode) {
+              switchContentMode('text', false);
+              deps.toast('已切换为文本重排阅读');
+            } else if (!doc.usable && !userChoseMode) {
+              deps.toast('未检测到可读文字层，保持原版页面');
+            }
+          })
+          .catch(() => undefined);
       })
       .catch((error: unknown) => {
         if (destroyed || token !== loadToken) return;
@@ -1022,6 +1419,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     destroy(): void {
       destroyed = true;
       loadToken += 1;
+      reflowToken += 1;
       if (activePdfProgress !== null && activePdfProgress.docId === loadedDocId) activePdfProgress = null;
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
