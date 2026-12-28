@@ -227,8 +227,8 @@ export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle>
         const pixelHeight = Math.max(1, Math.floor(viewport.height * outputScale));
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
-        canvas.style.width = `${Math.max(1, Math.floor(viewport.width))}px`;
-        canvas.style.height = `${Math.max(1, Math.floor(viewport.height))}px`;
+        // 画布尺寸由外层槽位 / 占位样式决定，CSS 铺满容器；缩放期间旧画布会先平滑拉伸，
+        // 等新分辨率的离屏画布渲染完成后再整体替换，避免清空画布造成黑屏闪烁。
         const ctx = canvas.getContext('2d', { alpha: false });
         if (ctx === null) throw new Error('无法创建 PDF 画布');
         ctx.fillStyle = 'white';

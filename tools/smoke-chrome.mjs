@@ -1025,6 +1025,119 @@ async function main() {
     await click(cdp, sid, 'pdf-zoom-label');
     await sleep(400);
 
+    // 连续点击加号：滚动锚点修正后底栏不能被自动收起
+    const rapidZoom = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const root = document.querySelector('[data-testid="shell"]');
+      window.scrollTo(0, 160);
+      await sleep(400);
+      const barsAfterScroll = root?.getAttribute('data-bars');
+      const stage = document.querySelector('.pdf-stage');
+      const fire = (type) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: 901, pointerType: 'touch', clientX: 200, clientY: 260, bubbles: true,
+      }));
+      fire('pointerdown');
+      fire('pointerup');
+      await sleep(400);
+      const barsAfterTap = root?.getAttribute('data-bars');
+      const plus = document.querySelector('[data-testid="pdf-zoom-in"]');
+      const steps = [];
+      for (let i = 0; i < 2; i += 1) {
+        plus.click();
+        await sleep(120);
+        steps.push({
+          label: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+          bars: root?.getAttribute('data-bars') ?? '',
+        });
+      }
+      await sleep(700);
+      return {
+        barsAfterScroll, barsAfterTap, steps,
+        finalLabel: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+        finalBars: root?.getAttribute('data-bars') ?? '',
+      };
+    })()`);
+    check('PDF 连续点击加号缩放不会收起底栏',
+      rapidZoom.finalLabel === '150%' && rapidZoom.finalBars === 'shown'
+      && rapidZoom.barsAfterTap === 'shown'
+      && rapidZoom.steps.every((s) => s.bars === 'shown'),
+      JSON.stringify(rapidZoom));
+    await click(cdp, sid, 'pdf-zoom-label');
+    await sleep(450);
+    await evaluate(cdp, sid, `window.scrollTo(0, 0); true`);
+    await sleep(500);
+
+    // 双指捏合：预览只 transform 触点所在页，布局/滚动不变；松手后提交并保留旧画布直到新画布就绪
+    const pagePinch = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))));
+      const root = document.querySelector('[data-testid="shell"]');
+      const stage = document.querySelector('.pdf-stage');
+      const slot = document.querySelector('[data-testid="pdf-page-1"]');
+      const r = slot.getBoundingClientRect();
+      const fx = r.left + r.width / 2;
+      const fy = Math.min(window.innerHeight - 140, Math.max(180, r.top + r.height / 2));
+      const fire = (type, id, x, y) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true,
+      }));
+      const widthsBefore = [...document.querySelectorAll('.pdf-slot')].map((s) => s.style.width);
+      const yBefore = Math.round(window.scrollY);
+      fire('pointerdown', 911, fx - 40, fy);
+      fire('pointerdown', 912, fx + 40, fy);
+      await raf();
+      fire('pointermove', 911, fx - 60, fy + 10);
+      fire('pointermove', 912, fx + 60, fy + 10);
+      await raf();
+      await sleep(60);
+      const active = document.querySelector('[data-pinch-active="1"]');
+      const during = {
+        pinching: root?.getAttribute('data-pinching') ?? '',
+        activePage: active?.getAttribute('data-page') ?? '',
+        transform: active?.style.transform ?? '',
+        widths: [...document.querySelectorAll('.pdf-slot')].map((s) => s.style.width),
+        y: Math.round(window.scrollY),
+        bars: root?.getAttribute('data-bars') ?? '',
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+      };
+      fire('pointerup', 911, fx - 60, fy + 10);
+      fire('pointerup', 912, fx + 60, fy + 10);
+      const immediate = {
+        pinching: root?.getAttribute('data-pinching') ?? '',
+        rendered: slot.getAttribute('data-rendered') ?? '',
+        canvasW: slot.querySelector('canvas')?.width ?? 0,
+      };
+      await sleep(700);
+      const after = {
+        pinching: root?.getAttribute('data-pinching') ?? '',
+        activeCount: document.querySelectorAll('[data-pinch-active]').length,
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+        prog: document.querySelector('[data-testid="pdf-progress-text"]')?.textContent ?? '',
+        width: document.querySelector('[data-testid="pdf-page-1"]')?.style.width ?? '',
+        rendered: document.querySelector('[data-testid="pdf-page-1"]')?.getAttribute('data-rendered') ?? '',
+        canvasW: document.querySelector('[data-testid="pdf-page-1"] canvas')?.width ?? 0,
+      };
+      return { widthsBefore, yBefore, during, immediate, after };
+    })()`);
+    check('PDF 双指捏合：仅当前页平滑缩放预览，不重排整篇文档',
+      pagePinch.during.pinching === '1' && pagePinch.during.activePage === '1'
+      && pagePinch.during.transform.includes('scale(1.5)')
+      && pagePinch.during.zoom === '150%'
+      && JSON.stringify(pagePinch.during.widths) === JSON.stringify(pagePinch.widthsBefore)
+      && pagePinch.during.y === pagePinch.yBefore
+      && pagePinch.during.bars === 'shown',
+      JSON.stringify(pagePinch.during));
+    check('PDF 双指捏合松手后提交并保持画布不空白',
+      pagePinch.immediate.rendered === '1' && pagePinch.immediate.canvasW > 0
+      && pagePinch.after.pinching === '' && pagePinch.after.activeCount === 0
+      && pagePinch.after.zoom === '150%' && pagePinch.after.prog.includes('第 1 / 2 页')
+      && parseInt(pagePinch.after.width, 10) > parseInt(pagePinch.widthsBefore[0], 10)
+      && pagePinch.after.rendered === '1' && pagePinch.after.canvasW > 0,
+      JSON.stringify({ immediate: pagePinch.immediate, after: pagePinch.after }));
+    await click(cdp, sid, 'pdf-zoom-label');
+    await sleep(500);
+    await evaluate(cdp, sid, `window.scrollTo(0, 0); true`);
+    await sleep(500);
+
     await click(cdp, sid, 'pdf-mode');
     await sleep(300);
     await click(cdp, sid, 'pdf-mode-single');
@@ -1074,6 +1187,64 @@ async function main() {
       && textScroll.textAll.includes('Chapter One') && textScroll.textAll.includes('Chapter Two'),
       JSON.stringify({ layout: textScroll.layout, visible: textScroll.visible }));
     await checkLayout(cdp, sid, 'PDF 文本重排（切回连续滚动）');
+
+    // 文本重排捏合：预览阶段不改字号不重排，松手后一次性提交字号重排
+    const textPinch = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))));
+      window.scrollTo(0, 0);
+      await sleep(400);
+      const root = document.querySelector('[data-testid="shell"]');
+      const stage = document.querySelector('.pdf-stage');
+      const textEl = document.querySelector('.pdf-text');
+      const section = document.querySelector('[data-testid="pdf-text-page-1"]');
+      const r = section.getBoundingClientRect();
+      const fx = r.left + r.width / 2;
+      const fy = Math.min(window.innerHeight - 160, Math.max(140, r.top + 120));
+      const fire = (type, id, x, y) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true,
+      }));
+      const before = {
+        fs: parseFloat(getComputedStyle(textEl).fontSize),
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+      };
+      fire('pointerdown', 921, fx - 40, fy);
+      fire('pointerdown', 922, fx + 40, fy);
+      await raf();
+      fire('pointermove', 921, fx - 60, fy);
+      fire('pointermove', 922, fx + 60, fy);
+      await raf();
+      await sleep(60);
+      const active = document.querySelector('[data-pinch-active="1"]');
+      const during = {
+        pinching: root?.getAttribute('data-pinching') ?? '',
+        fs: parseFloat(getComputedStyle(textEl).fontSize),
+        transform: active?.style.transform ?? '',
+        activePage: active?.getAttribute('data-page') ?? '',
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+      };
+      fire('pointerup', 921, fx - 60, fy);
+      fire('pointerup', 922, fx + 60, fy);
+      await sleep(500);
+      const after = {
+        pinching: root?.getAttribute('data-pinching') ?? '',
+        fs: parseFloat(getComputedStyle(textEl).fontSize),
+        zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+        overflowX: document.documentElement.scrollWidth + '/' + window.innerWidth,
+      };
+      return { before, during, after };
+    })()`);
+    check('PDF 文本重排捏合：预览不实时重排，松手后提交字号',
+      textPinch.before.zoom === '100%'
+      && textPinch.during.pinching === '1'
+      && textPinch.during.activePage === '1'
+      && textPinch.during.transform.includes('scale(1.5)')
+      && textPinch.during.fs === textPinch.before.fs
+      && textPinch.after.pinching === ''
+      && textPinch.after.zoom === '150%'
+      && textPinch.after.fs > textPinch.before.fs,
+      JSON.stringify(textPinch));
+    await checkLayout(cdp, sid, 'PDF 文本重排捏合后');
     await capture(cdp, sid, 'pdf-02-text-scroll');
 
     await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);

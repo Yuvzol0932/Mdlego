@@ -281,3 +281,32 @@
   box-shadow: var(--shadow-raised);
 }
 
+/* ── 双指缩放预览 ─────────────────────────────── */
+/* 捏合期间只对触点所在页做 GPU transform，不重排整篇文档；松手后再提交缩放并重渲染。 */
+
+.pdf-reader[data-pinching='1'] .pdf-stage {
+  overflow-x: clip;
+  touch-action: none;
+}
+
+.pdf-reader[data-pinching='1'] .pdf-text {
+  overflow-x: clip;
+}
+
+.pdf-reader[data-pinching='1'] .pdf-pages,
+.pdf-reader[data-pinching='1'] .pdf-text__page {
+  pointer-events: none;
+}
+
+.pdf-reader[data-pinching='1'] .pdf-slot[data-pinch-active='1'] {
+  z-index: 2;
+  will-change: transform;
+}
+
+.pdf-reader[data-pinching='1'] .pdf-text__page[data-pinch-active='1'] {
+  position: relative;
+  z-index: 2;
+  background: var(--paper);
+  will-change: transform;
+}
+

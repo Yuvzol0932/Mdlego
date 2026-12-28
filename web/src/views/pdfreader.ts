@@ -243,6 +243,8 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   let resizeRaf = 0;
   let tapTimer: number | null = null;
   let lastBarY = 0;
+  /** 程序化滚动（缩放锚点、翻页回顶）后的目标位置；对应的 scroll 事件不应触发底栏自动收起。 */
+  let programmaticScrollTarget: number | null = null;
 
   // ── 可用区域与缩放换算 ──
   function availableBox(): { readonly width: number; readonly height: number } {
@@ -347,6 +349,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     const mask = maskScroller();
     if (mask !== null) mask.scrollTop = target;
     else window.scrollTo(0, target);
+    programmaticScrollTarget = scrollTopNow();
   }
 
   /**
@@ -486,16 +489,17 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     const i = page - 1;
     if (i < 0 || i >= slots.length) return;
     if (renderedScales[i] === scale || pendingScales[i] === scale) return;
-    const canvas = canvases[i];
     const slot = slots[i];
-    if (canvas === undefined || slot === undefined) return;
+    if (slot === undefined) return;
     cancelRender(i);
-    renderedScales[i] = 0;
-    slot.removeAttribute('data-rendered');
     const gen = renderGens[i] ?? 0;
     pendingScales[i] = scale;
 
     void (async () => {
+      // 离屏画布先渲染，完成后整体替换旧画布：缩放/翻页过程中始终有当前页可看，
+      // 避免直接清空可见画布导致的闪黑或半截白页。
+      const target = document.createElement('canvas');
+      target.className = 'pdf-canvas';
       try {
         const engine = handle;
         if (engine === null || destroyed) return;
@@ -509,17 +513,30 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
             slot.style.height = `${Math.max(1, Math.floor(info.height * scale))}px`;
           }
         }
-        const task = engine.renderPage(page, canvas, scale);
+        const task = engine.renderPage(page, target, scale);
         renderTasks[i] = task;
         await task.promise;
-        if (destroyed || (renderGens[i] ?? 0) !== gen) return;
+        if (destroyed || (renderGens[i] ?? 0) !== gen) {
+          target.width = 0;
+          target.height = 0;
+          return;
+        }
         pendingScales[i] = 0;
         renderTasks[i] = null;
         renderedScales[i] = scale;
+        const previous = canvases[i];
+        if (previous !== undefined && previous !== target) {
+          previous.width = 0;
+          previous.height = 0;
+        }
+        canvases[i] = target;
+        slot.replaceChildren(target);
         slot.setAttribute('data-rendered', '1');
         measureOffsets();
       } catch {
-        // 渲染被取消或单页失败：保留占位背景，不打断整篇阅读
+        target.width = 0;
+        target.height = 0;
+        // 渲染被取消或单页失败：保留旧画布 / 占位背景，不打断整篇阅读
         if ((renderGens[i] ?? 0) === gen) {
           pendingScales[i] = 0;
           renderTasks[i] = null;
@@ -956,27 +973,20 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     paintProgress();
   }
 
-  function toggleDoubleTapZoom(): void {
+  function toggleDoubleTapZoom(clientX: number, clientY: number): void {
     if (pageCount === 0) return;
-    const anchor = progressNow();
+    const focal = focalAtPoint(clientX, clientY);
+    if (focal === null) return;
     if (contentMode === 'text') {
-      zoom = zoom > 1.02 ? 1 : 1.5;
-      fitPage = false;
-      tx = 0;
-      ty = 0;
-      relayoutPreserving(anchor);
+      const target = zoom > 1.02 ? 1 : 1.5;
+      commitFocalZoom({ ...focal, viewX: clientX, viewY: clientY, zoom: target, fitPage: false });
       return;
     }
     if (isZoomed()) {
-      fitPage = layout === 'single';
-      zoom = 1;
+      commitFocalZoom({ ...focal, viewX: clientX, viewY: clientY, zoom: 1, fitPage: layout === 'single' });
     } else {
-      fitPage = false;
-      zoom = 2;
+      commitFocalZoom({ ...focal, viewX: clientX, viewY: clientY, zoom: 2, fitPage: false });
     }
-    tx = 0;
-    ty = 0;
-    relayoutPreserving(anchor);
   }
 
   // ── 主题 / 顶栏 ──
@@ -1002,6 +1012,15 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     const scrolled = y > 8 ? '1' : '0';
     if (header.getAttribute('data-scrolled') !== scrolled) header.setAttribute('data-scrolled', scrolled);
     if (pageRoot.getAttribute('data-immersive') === '1') return;
+    if (programmaticScrollTarget !== null) {
+      const matches = Math.abs(y - programmaticScrollTarget) <= 2;
+      programmaticScrollTarget = null;
+      if (matches) {
+        // 缩放 / 翻页引起的滚动位置修正不算「用户向上滑动」，保持底栏可见
+        lastBarY = y;
+        return;
+      }
+    }
     if (y <= 8) {
       setBars('shown');
       lastBarY = y;
@@ -1111,7 +1130,36 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
 
   // ── 指针手势：点击沉浸 / 双击缩放 / 双指缩放 / 拖动平移 / 单页滑动翻页 ──
   const pointers = new Map<number, { x: number; y: number }>();
-  let pinch: { dist: number; zoom: number; anchor: ReadProgress | null } | null = null;
+
+  interface PinchState {
+    readonly startDist: number;
+    /** 捏合开始时的相对缩放倍数（1 = 适应宽度）。 */
+    readonly startZoom: number;
+    readonly page: number;
+    readonly element: HTMLElement;
+    readonly ratioX: number;
+    readonly ratioY: number;
+    readonly startMidX: number;
+    readonly startMidY: number;
+    curMidX: number;
+    curMidY: number;
+    curZoom: number;
+  }
+
+  interface FocalPoint {
+    readonly page: number;
+    readonly ratioX: number;
+    readonly ratioY: number;
+  }
+
+  interface FocalZoomTarget extends FocalPoint {
+    readonly viewX: number;
+    readonly viewY: number;
+    readonly zoom: number;
+    readonly fitPage: boolean;
+  }
+
+  let pinch: PinchState | null = null;
   let pan: { x: number; y: number; tx: number; ty: number; mode: 'x' | 'xy' | 'swipe' } | null = null;
   let panDx = 0;
   let panDy = 0;
@@ -1119,6 +1167,95 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   let lastTapAt = 0;
   let lastTapX = 0;
   let lastTapY = 0;
+
+  function clamp01(value: number): number {
+    return Math.max(0, Math.min(1, value));
+  }
+
+  /** 触点纵坐标所在的页码（单页模式固定当前页）。 */
+  function focalPageAt(clientY: number): number {
+    if (layout === 'single') return Math.max(1, Math.min(pageCount, currentSingle));
+    if (offsets.length !== pageCount) return 1;
+    const rel = scrollTopNow() + clientY - pagesTopDoc;
+    let last = 1;
+    for (let i = 0; i < pageCount; i += 1) {
+      const top = offsets[i] ?? 0;
+      if (rel >= top) last = i + 1;
+      else break;
+    }
+    return Math.max(1, Math.min(pageCount, last));
+  }
+
+  function pageElementAt(page: number): HTMLElement | null {
+    return contentMode === 'text'
+      ? textSections[page - 1] ?? null
+      : slots[page - 1] ?? null;
+  }
+
+  function focalAtPoint(clientX: number, clientY: number): FocalPoint | null {
+    const page = focalPageAt(clientY);
+    const element = pageElementAt(page);
+    if (element === null) return null;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
+    return {
+      page,
+      ratioX: clamp01((clientX - rect.left) / rect.width),
+      ratioY: clamp01((clientY - rect.top) / rect.height),
+    };
+  }
+
+  /**
+   * 以页面上的某个点为锚点提交缩放：缩放后该点仍停在手指所在位置。
+   * 原版页面同时修正横向/纵向平移，文本重排则在重排后滚回同一页内比例。
+   */
+  function commitFocalZoom(target: FocalZoomTarget): void {
+    const page = Math.max(1, Math.min(pageCount, target.page));
+    if (layout === 'single') currentSingle = page;
+    fitPage = contentMode === 'page' && target.fitPage;
+    zoom = fitPage ? 1 : target.zoom;
+    tx = 0;
+    ty = 0;
+    if (contentMode === 'page') {
+      layoutNow(false);
+      if (fitPage) {
+        renderVisible();
+        paintProgress();
+        return;
+      }
+      const idx = page - 1;
+      if (layout === 'scroll') {
+        const docY = pagesTopDoc + (offsets[idx] ?? 0) + target.ratioY * Math.max(1, heights[idx] ?? 1);
+        scrollToY(docY - target.viewY);
+        const slot = slots[idx];
+        if (slot !== undefined) {
+          const rect = slot.getBoundingClientRect();
+          tx = target.viewX - (rect.left + target.ratioX * rect.width);
+          clampPan();
+          applyTransform();
+        }
+      } else {
+        const slot = slots[page - 1];
+        if (slot !== undefined) {
+          const rect = slot.getBoundingClientRect();
+          tx = target.viewX - (rect.left + target.ratioX * rect.width);
+          ty = target.viewY - (rect.top + target.ratioY * rect.height);
+          clampPan();
+          applyTransform();
+        }
+      }
+      renderVisible();
+      paintProgress();
+      return;
+    }
+    // 文本重排：提交后按新字号重排，并保持同一页内位置停在触点处
+    layoutNow(false);
+    const idx = page - 1;
+    const docY = pagesTopDoc + (offsets[idx] ?? 0) + target.ratioY * Math.max(1, heights[idx] ?? 1);
+    scrollToY(docY - target.viewY);
+    renderVisible();
+    paintProgress();
+  }
 
   function onTap(x: number, y: number): void {
     const now = performance.now();
@@ -1128,7 +1265,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         window.clearTimeout(tapTimer);
         tapTimer = null;
       }
-      toggleDoubleTapZoom();
+      toggleDoubleTapZoom(x, y);
       return;
     }
     lastTapAt = now;
@@ -1155,17 +1292,50 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     return false;
   }
 
+  function beginPinch(): void {
+    const [a, b] = [...pointers.values()];
+    if (a === undefined || b === undefined) return;
+    const midX = (a.x + b.x) / 2;
+    const midY = (a.y + b.y) / 2;
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (!(dist > 0)) return;
+    const focal = focalAtPoint(midX, midY);
+    if (focal === null) return;
+    const element = pageElementAt(focal.page);
+    if (element === null) return;
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    const originX = clamp01((midX - rect.left) / rect.width) * rect.width;
+    const originY = clamp01((midY - rect.top) / rect.height) * rect.height;
+    const fitW = fitWidthScale(baseSize.width, availableBox().width);
+    const startZoom = fitPage && fitW > 0 ? lastScale / fitW : zoom;
+    pinch = {
+      startDist: dist,
+      startZoom,
+      page: focal.page,
+      element,
+      ratioX: originX / rect.width,
+      ratioY: originY / rect.height,
+      startMidX: midX,
+      startMidY: midY,
+      curMidX: midX,
+      curMidY: midY,
+      curZoom: startZoom,
+    };
+    // 只对当前页做 GPU transform 预览：不改布局、不滚动整篇文档，松手后才提交缩放
+    element.style.transformOrigin = `${originX}px ${originY}px`;
+    element.style.transform = 'translate3d(0px, 0px, 0) scale(1)';
+    element.setAttribute('data-pinch-active', '1');
+    pageRoot.setAttribute('data-pinching', '1');
+  }
+
   function onPointerDown(event: PointerEvent): void {
     if (pageCount === 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
-      const dist = Math.hypot((a?.x ?? 0) - (b?.x ?? 0), (a?.y ?? 0) - (b?.y ?? 0));
-      const fitW = fitWidthScale(baseSize.width, availableBox().width);
-      const relative = fitPage && fitW > 0 ? lastScale / fitW : zoom;
-      pinch = { dist, zoom: relative, anchor: progressNow() };
       pan = null;
       moved = true;
+      beginPinch();
       return;
     }
     if (pointers.size === 1) {
@@ -1187,15 +1357,15 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     if (pinchRaf !== 0) return;
     pinchRaf = requestAnimationFrame(() => {
       pinchRaf = 0;
-      if (pinch === null || pageCount === 0) return;
-      if (contentMode === 'text') {
-        textRoot.style.setProperty('--pdf-text-scale', String(zoom));
-        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
-        zoomOutBtn.disabled = zoom <= PDF_ZOOM_MIN + 0.001;
-        zoomInBtn.disabled = zoom >= TEXT_ZOOM_MAX - 0.001;
-        return;
-      }
-      layoutNow(false);
+      const p = pinch;
+      if (p === null || pageCount === 0) return;
+      const ratio = p.startZoom > 0 ? p.curZoom / p.startZoom : 1;
+      const dx = p.curMidX - p.startMidX;
+      const dy = p.curMidY - p.startMidY;
+      p.element.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${ratio})`;
+      zoomLabel.textContent = `${Math.round(p.curZoom * 100)}%`;
+      zoomOutBtn.disabled = p.curZoom <= PDF_ZOOM_MIN + 0.001;
+      zoomInBtn.disabled = p.curZoom >= maxZoom() - 0.001;
     });
   }
 
@@ -1204,10 +1374,12 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pinch !== null && pointers.size >= 2) {
       const [a, b] = [...pointers.values()];
-      const dist = Math.hypot((a?.x ?? 0) - (b?.x ?? 0), (a?.y ?? 0) - (b?.y ?? 0));
-      if (pinch.dist > 0) {
-        fitPage = false;
-        zoom = clampPdfZoom((dist / pinch.dist) * pinch.zoom, maxZoom());
+      if (a === undefined || b === undefined) return;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch.startDist > 0) {
+        pinch.curMidX = (a.x + b.x) / 2;
+        pinch.curMidY = (a.y + b.y) / 2;
+        pinch.curZoom = clampPdfZoom((dist / pinch.startDist) * pinch.startZoom, maxZoom());
         applyPinch();
       }
       return;
@@ -1223,22 +1395,40 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     applyTransform();
   }
 
-  function finishPinch(): void {
-    if (pinch === null) return;
-    const anchor = pinch.anchor;
+  function finishPinch(commit: boolean): void {
+    const p = pinch;
     pinch = null;
     if (pinchRaf !== 0) {
       cancelAnimationFrame(pinchRaf);
       pinchRaf = 0;
     }
-    relayoutPreserving(anchor);
+    if (p === null) return;
+    p.element.style.transform = '';
+    p.element.style.transformOrigin = '';
+    p.element.removeAttribute('data-pinch-active');
+    pageRoot.removeAttribute('data-pinching');
+    const changed = Math.abs(p.curZoom - p.startZoom) > 0.01;
+    if (!commit || !changed) {
+      updateZoomUi();
+      paintProgress();
+      return;
+    }
+    commitFocalZoom({
+      page: p.page,
+      ratioX: p.ratioX,
+      ratioY: p.ratioY,
+      viewX: p.curMidX,
+      viewY: p.curMidY,
+      zoom: p.curZoom,
+      fitPage: false,
+    });
   }
 
   function onPointerEnd(event: PointerEvent, cancelled: boolean): void {
     if (!pointers.has(event.pointerId)) return;
     pointers.delete(event.pointerId);
     if (pinch !== null) {
-      if (pointers.size < 2) finishPinch();
+      if (pointers.size < 2) finishPinch(!cancelled);
       return;
     }
     if (pointers.size > 0) return;
@@ -1431,6 +1621,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       if (resizeRaf !== 0) cancelAnimationFrame(resizeRaf);
       if (pinchRaf !== 0) cancelAnimationFrame(pinchRaf);
       if (tapTimer !== null) window.clearTimeout(tapTimer);
+      if (pinch !== null) {
+        pinch.element.style.transform = '';
+        pinch.element.style.transformOrigin = '';
+        pinch.element.removeAttribute('data-pinch-active');
+        pageRoot.removeAttribute('data-pinching');
+        pinch = null;
+      }
       destroyHandle();
     },
   };
