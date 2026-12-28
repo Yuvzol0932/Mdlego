@@ -1134,7 +1134,7 @@ async function bootstrap(): Promise<void> {
         if (file === undefined) {
           snapshot = { exists: false, sha256: null, size: -1, mtimeMs: null };
         } else {
-          const fresh = base64ToBytes(file.base64);
+          const fresh = file.bytes ?? base64ToBytes(file.base64);
           snapshot = {
             exists: true,
             sha256: await sha256Hex(fresh),

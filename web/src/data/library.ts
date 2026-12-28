@@ -31,12 +31,13 @@ export interface ImportSummary {
   readonly failures: ReadonlyArray<{ name: string; reason: string }>;
 }
 
-/** NativeFile → IncomingFile（带 base64 解码）。 */
+/** NativeFile → IncomingFile（优先直接使用 bytes，旧路径才解码 base64）。 */
 function toIncoming(file: NativeFile): IncomingFile {
+  const bytes = file.bytes ?? base64ToBytes(file.base64);
   return {
     name: file.name,
-    bytes: base64ToBytes(file.base64),
-    size: file.size > 0 ? file.size : file.base64.length * 3 / 4,
+    bytes,
+    size: file.size > 0 ? file.size : bytes.byteLength,
     mtimeMs: file.mtimeMs !== null && file.mtimeMs > 0 ? file.mtimeMs : null,
     ...(file.uri.length > 0 ? { uri: file.uri } : {}),
   };

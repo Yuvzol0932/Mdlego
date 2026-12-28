@@ -306,12 +306,26 @@ describe('parseIncomingFile', () => {
     if (!r.ok) expect(r.reason).toContain('PDF');
   });
 
-  it('超过 30 MB 的 PDF 被拒绝', async () => {
-    const bytes = new Uint8Array(MAX_PDF_BYTES + 1);
-    bytes.set([0x25, 0x50, 0x44, 0x46, 0x2d]);
-    const r = await parseIncomingFile(incoming({ name: 'big.pdf', bytes }), new Set(), 1000);
+  it('超过 200 MB 的 PDF 被拒绝', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\n');
+    const r = await parseIncomingFile(
+      incoming({ name: 'big.pdf', bytes, size: MAX_PDF_BYTES + 1 }),
+      new Set(),
+      1000,
+    );
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toContain('30 MB');
+    if (!r.ok) expect(r.reason).toContain('200 MB');
+  });
+
+  it('几十 MB 的扫描版 PDF 可通过大小校验', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\n');
+    const r = await parseIncomingFile(
+      incoming({ name: '教材.pdf', bytes, size: 84 * 1024 * 1024 }),
+      new Set(),
+      1000,
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.doc.fingerprint?.size).toBe(84 * 1024 * 1024);
   });
 
   it('PDF 内容去重与 docId 幂等', async () => {

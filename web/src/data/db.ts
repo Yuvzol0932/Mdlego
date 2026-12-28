@@ -313,9 +313,12 @@ interface PdfRecord {
 export async function putPdfBytes(docId: string, bytes: Uint8Array): Promise<void> {
   const db = await openDb();
   const tx = db.transaction('pdfs', 'readwrite');
-  // 切片出独立的 ArrayBuffer：调用方持有的 Uint8Array 可能来自更大的缓冲区
-  const copy = bytes.slice().buffer;
-  const record: PdfRecord = { docId, bytes: copy };
+  // 整块视图直接使用原 ArrayBuffer，避免大 PDF 再复制一份；只有子视图才切片
+  const exact = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+  const buffer = exact
+    ? bytes.buffer as ArrayBuffer
+    : bytes.slice().buffer;
+  const record: PdfRecord = { docId, bytes: buffer };
   tx.objectStore('pdfs').put(record);
   await txDone(tx);
 }

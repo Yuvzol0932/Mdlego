@@ -1,31 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.0",
-  "versionCode": 1040099,
+  "version": "1.4.1",
+  "versionCode": 1040199,
   "releasedAt": "2026-12-28",
   "notes": [
-    "新增 PDF 文本重排阅读模式：打开带文字层的 PDF 自动提取文字并重建标题、段落、列表与表格行，不再只能看原版图片",
-    "文本模式缩放改为字号重排并自动适应屏宽，支持选中复制文字、连续滚动 / 单页阅读，并可随时在「阅读模式」菜单切回原版页面",
-    "智能防护乱码与异常页：MathType / Symbol 私用区符号、编码异常、无文字层与复杂字符图示自动回退原版显示；自动清理页眉页脚与页码，还原英文断词、CJK 空格与兼容汉字",
-    "保留按页码与页内比例精确记忆进度、明暗主题与沉浸模式，并优化长文排版与双栏、表格的阅读顺序"
+    "PDF 导入上限从 30 MB 放宽到 200 MB，扫描版教材与几十 MB 的大型 PDF 资料可以直接导入",
+    "Android 端大 PDF 改为原生缓存 + 1 MB 分块回传，浏览器端直接读取字节，大幅降低导入时的内存峰值，避免 base64 过桥卡顿或闪退",
+    "同步优化大 PDF 写入 IndexedDB 的内存复制开销；文本重排、原版页面切换与进度记忆等阅读能力保持不变"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.4.0",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.0/mdlego-1.4.0-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.4.1",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.1/mdlego-1.4.1-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.0/mdlego-1.4.0-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.1/mdlego-1.4.1-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.0/mdlego-1.4.0-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.1/mdlego-1.4.1-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.0/mdlego-1.4.0-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.4.1/mdlego-1.4.1-android.apk"
     }
   ]
 }

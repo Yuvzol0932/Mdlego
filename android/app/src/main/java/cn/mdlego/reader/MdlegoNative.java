@@ -28,7 +28,10 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -37,7 +40,10 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 墨读原生桥。
@@ -57,7 +63,11 @@ public class MdlegoNative extends Plugin {
     /** 单文件上限，与 Web 层 MAX_FILE_BYTES 保持一致。 */
     private static final int MAX_BYTES = 10 * 1024 * 1024;
     /** PDF 单文件上限，与 Web 层 MAX_PDF_BYTES 保持一致。 */
-    private static final int MAX_PDF_BYTES = 30 * 1024 * 1024;
+    private static final int MAX_PDF_BYTES = 200 * 1024 * 1024;
+    /** 超过该大小的 PDF 不再一次性 base64 过桥，改为缓存文件 + 分块回传，避免 WebView 内存峰值。 */
+    private static final long PDF_CHUNK_THRESHOLD = 8L * 1024 * 1024;
+    /** 单次分块回传上限（base64 后约 1.33 MB）。 */
+    private static final int MAX_CHUNK_BYTES = 1024 * 1024;
     /** 检查更新请求的超时与响应上限（仅拉取小体积 JSON 清单）。 */
     private static final int UPDATE_TIMEOUT_MS = 5000;
     private static final int UPDATE_MAX_BYTES = 64 * 1024;
@@ -80,6 +90,9 @@ public class MdlegoNative extends Plugin {
 
     /** 启动 Intent 里待处理的 URI；JS 侧 ready 后主动来取。 */
     private final List<String> pendingUris = new ArrayList<>();
+
+    /** 大 PDF 分块传输期间的原生缓存文件，key 为 cacheId。 */
+    private final Map<String, File> importCaches = new ConcurrentHashMap<>();
 
     /**
      * 已注册的预测式返回回调（Android 13+）。
@@ -107,8 +120,25 @@ public class MdlegoNative extends Plugin {
      */
     @Override
     public void load() {
+        cleanupImportCache();
         harvestIntent(getActivity().getIntent(), false);
         applySystemInsets();
+    }
+
+    /** 进程重启后遗留的分块缓存文件已无法再被 JS 取回，启动时清空即可。 */
+    private void cleanupImportCache() {
+        importCaches.clear();
+        File dir = importCacheDir();
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
+    }
+
+    private File importCacheDir() {
+        return new File(getContext().getCacheDir(), "pdf-import");
     }
 
     /**
@@ -353,8 +383,41 @@ public class MdlegoNative extends Plugin {
             // 某些 provider 不支持 SIZE 列
         }
 
+        boolean isPdf = name.toLowerCase(Locale.ROOT).endsWith(".pdf");
+        int limit = isPdf ? MAX_PDF_BYTES : MAX_BYTES;
+        if (size > limit) {
+            throw new Exception("文件超过 " + (limit / (1024 * 1024)) + " MB 上限");
+        }
+
+        // 大 PDF（或大小未知的 PDF）流式落到缓存文件，避免几十 MB 的 base64 字符串与
+        // JSON 桥接同时驻留内存；JS 再按 1 MB 分块取回。小文件仍走一次性 base64。
+        if (isPdf && (size < 0 || size > PDF_CHUNK_THRESHOLD)) {
+            File dir = importCacheDir();
+            if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建导入缓存目录");
+            String cacheId = UUID.randomUUID().toString();
+            File cacheFile = new File(dir, cacheId + ".pdf");
+            long actual;
+            try (InputStream in = resolver.openInputStream(uri)) {
+                if (in == null) throw new Exception("无法打开 content:// 流");
+                actual = copyStreamToFile(in, cacheFile, limit);
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                cacheFile.delete();
+                throw e;
+            }
+            importCaches.put(cacheId, cacheFile);
+            JSObject o = new JSObject();
+            o.put("name", name);
+            o.put("uri", uri.toString());
+            o.put("size", actual);
+            o.put("mtimeMs", mtime);
+            o.put("base64", "");
+            o.put("cacheId", cacheId);
+            o.put("textOnly", false);
+            return o;
+        }
+
         byte[] bytes;
-        int limit = name.toLowerCase(Locale.ROOT).endsWith(".pdf") ? MAX_PDF_BYTES : MAX_BYTES;
         try (InputStream in = resolver.openInputStream(uri)) {
             if (in == null) throw new Exception("无法打开 content:// 流");
             bytes = readAllLimited(in, limit);
@@ -372,6 +435,23 @@ public class MdlegoNative extends Plugin {
         return o;
     }
 
+    /** 流式复制到缓存文件，全程只占几十 KB 缓冲区；超过上限立即中止并删除半成品。 */
+    private long copyStreamToFile(InputStream in, File target, int maxBytes) throws Exception {
+        byte[] buf = new byte[64 * 1024];
+        long total = 0;
+        int n;
+        try (FileOutputStream out = new FileOutputStream(target)) {
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new Exception("文件超过 " + (maxBytes / (1024 * 1024)) + " MB 上限");
+                }
+                out.write(buf, 0, n);
+            }
+        }
+        return total;
+    }
+
     /** 带上限的读取，避免超大文件把内存打爆。 */
     private byte[] readAllLimited(InputStream in, int maxBytes) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -384,6 +464,60 @@ public class MdlegoNative extends Plugin {
             out.write(buf, 0, n);
         }
         return out.toByteArray();
+    }
+
+    /** JS 侧调用：按偏移分块读取大 PDF 的原生缓存。 */
+    @PluginMethod
+    public void readImportChunk(PluginCall call) {
+        String cacheId = call.getString("cacheId");
+        if (cacheId == null) {
+            call.reject("缺少 cacheId");
+            return;
+        }
+        File file = importCaches.get(cacheId);
+        if (file == null || !file.exists()) {
+            call.reject("导入缓存已失效，请重新选择文件");
+            return;
+        }
+        Integer offsetValue = call.getInt("offset");
+        Integer lengthValue = call.getInt("length");
+        int offset = Math.max(0, offsetValue == null ? 0 : offsetValue);
+        int length = Math.min(MAX_CHUNK_BYTES, Math.max(0, lengthValue == null ? MAX_CHUNK_BYTES : lengthValue));
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long fileLength = raf.length();
+            int toRead = offset >= fileLength ? 0 : (int) Math.min(length, fileLength - offset);
+            byte[] bytes = new byte[toRead];
+            raf.seek(offset);
+            int read = 0;
+            while (read < toRead) {
+                int n = raf.read(bytes, read, toRead - read);
+                if (n < 0) break;
+                read += n;
+            }
+            if (read != toRead) bytes = Arrays.copyOf(bytes, read);
+            JSObject ret = new JSObject();
+            ret.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+            ret.put("bytesRead", read);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("读取文件分块失败：" + e.getMessage(), e);
+        }
+    }
+
+    /** JS 侧调用：导入读取结束后删除原生缓存文件。 */
+    @PluginMethod
+    public void releaseImportCache(PluginCall call) {
+        String cacheId = call.getString("cacheId");
+        if (cacheId != null) {
+            File file = importCaches.remove(cacheId);
+            if (file != null) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        call.resolve(ret);
     }
 
     /** 从 provider 查询显示名。 */

@@ -13,8 +13,8 @@ import type { Doc, FileFingerprint, TextEncoding } from '../core/types';
 
 /** 导入上限。超过就明确拒绝，不让 WebView 被超大文件拖死。 */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
-/** PDF 上限：扫描版 PDF 动辄十几 MB，单独放宽；仍受原生读取上限约束。 */
-export const MAX_PDF_BYTES = 30 * 1024 * 1024;
+/** PDF 上限：扫描版教材/讲义常在几十到上百 MB，单独放宽；原生侧按同样上限分块读取。 */
+export const MAX_PDF_BYTES = 200 * 1024 * 1024;
 
 /** 允许的扩展名。 */
 const ALLOWED_EXT = /\.(md|markdown|txt|pdf)$/i;
@@ -197,8 +197,9 @@ async function parsePdfFile(
   if (file.bytes.byteLength === 0) {
     return { ok: false, name: file.name, reason: '文件是空的' };
   }
-  if (file.bytes.byteLength > MAX_PDF_BYTES) {
-    return { ok: false, name: file.name, reason: `超过 30 MB 上限（${(file.bytes.byteLength / 1048576).toFixed(1)} MB）` };
+  const reportedSize = Math.max(file.bytes.byteLength, file.size);
+  if (reportedSize > MAX_PDF_BYTES) {
+    return { ok: false, name: file.name, reason: `超过 ${MAX_PDF_BYTES / (1024 * 1024)} MB 上限（${(reportedSize / 1048576).toFixed(1)} MB）` };
   }
   if (!hasPdfMagic(file.bytes)) {
     return { ok: false, name: file.name, reason: '不是有效的 PDF 文件' };

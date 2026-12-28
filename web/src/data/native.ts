@@ -17,8 +17,14 @@ export interface NativeFile {
   readonly size: number;
   readonly mtimeMs: number | null;
   readonly base64: string;
+  /** 大 PDF 走分块缓存传输时直接带字节，避免几十 MB 的 base64 字符串撑爆内存。 */
+  readonly bytes?: Uint8Array;
+  readonly cacheId?: string;
   readonly textOnly: boolean;
 }
+
+/** 分块读取大文件时每块大小（base64 后约 1.33 MB，WebView 桥接无压力）。 */
+const IMPORT_CHUNK_BYTES = 1024 * 1024;
 
 /** 插件接口。 */
 interface MdlegoNativePlugin {
@@ -27,6 +33,11 @@ interface MdlegoNativePlugin {
   /** 导入成功后清空待处理 URI。 */
   clearPendingUris(): Promise<void>;
   readDocuments(options: { uris: string[] }): Promise<{ files: NativeFile[] }>;
+  /** 大 PDF 分块读取：原生把文件流式落到缓存，再按块取回。 */
+  readImportChunk(options: { cacheId: string; offset: number; length: number }):
+    Promise<{ base64: string; bytesRead: number }>;
+  /** 读取完成（或失败）后释放原生缓存文件。 */
+  releaseImportCache(options: { cacheId: string }): Promise<{ ok: boolean }>;
   pickFiles(): Promise<{ uris: string[]; cancelled: boolean }>;
   writeDocument(options: { uri: string; base64: string }): Promise<{ ok: boolean }>;
   /**
@@ -105,16 +116,65 @@ export async function clearPendingUris(): Promise<void> {
   }
 }
 
+/** 把一段 base64 解码写入目标数组的指定偏移，返回写入的字节数。 */
+export function decodeBase64Into(base64: string, target: Uint8Array, offset: number): number {
+  const binary = atob(base64);
+  const len = Math.min(binary.length, Math.max(0, target.length - offset));
+  for (let i = 0; i < len; i += 1) target[offset + i] = binary.charCodeAt(i);
+  return len;
+}
+
+/** 把原生分块缓存的大文件完整读入内存，无论成功失败都释放原生缓存。 */
+async function readChunkedNativeFile(file: NativeFile): Promise<NativeFile> {
+  const cacheId = file.cacheId ?? '';
+  const total = Math.max(0, Math.floor(file.size));
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  try {
+    while (offset < total) {
+      const want = Math.min(IMPORT_CHUNK_BYTES, total - offset);
+      const chunk = await Native.readImportChunk({ cacheId, offset, length: want });
+      const written = decodeBase64Into(chunk.base64 ?? '', bytes, offset);
+      if (written <= 0) break;
+      offset += written;
+    }
+  } finally {
+    void Native.releaseImportCache({ cacheId }).catch(() => undefined);
+  }
+  if (offset !== total) throw new Error(`读取 ${file.name} 不完整，请重新选择文件`);
+  return { ...file, base64: '', bytes, cacheId: undefined };
+}
+
 /**
  * 读取若干 content:// URI，返回原始文件描述。
  *
  * 不再吞异常：读取失败必须让上层知道，变成可见反馈而不是「点了没反应」。
  * 上层用 try/catch 把它转成 failures 与 toast。
+ * 大 PDF 由原生分块回传后在这里拼成 bytes，兼容旧的小文件 base64 路径。
  */
 export async function readNativeFiles(uris: readonly string[]): Promise<NativeFile[]> {
   if (!isNative() || uris.length === 0) return [];
   const result = await Native.readDocuments({ uris: [...uris] });
-  return result.files ?? [];
+  const files = result.files ?? [];
+  const out: NativeFile[] = [];
+  try {
+    for (const file of files) {
+      if (file.cacheId !== undefined && file.cacheId.length > 0) {
+        out.push(await readChunkedNativeFile(file));
+      } else {
+        out.push(file);
+      }
+    }
+  } catch (error) {
+    // 中途失败时把同批尚未读取的缓存文件也一并释放
+    for (const file of files) {
+      if (file.cacheId !== undefined && file.cacheId.length > 0) {
+        void Native.releaseImportCache({ cacheId: file.cacheId }).catch(() => undefined);
+      }
+    }
+    throw error;
+  }
+  return out;
 }
 
 /**
@@ -175,7 +235,8 @@ export function pickBrowserFiles(): Promise<NativeFile[]> {
           uri: '',
           size: file.size,
           mtimeMs: file.lastModified,
-          base64: bytesToBase64(bytes),
+          base64: '',
+          bytes,
           textOnly: false,
         });
       }
