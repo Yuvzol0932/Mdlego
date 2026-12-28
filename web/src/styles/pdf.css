@@ -555,7 +555,6 @@
   fill: none;
   stroke-linecap: round;
   stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
 }
 
 .pdf-ink-path[data-ink-color='red'] { stroke: var(--pdf-pen-red); }
@@ -564,10 +563,6 @@
 .pdf-ink-path[data-ink-color='orange'] { stroke: var(--pdf-pen-orange); }
 .pdf-ink-path[data-ink-color='violet'] { stroke: var(--pdf-pen-violet); }
 .pdf-ink-path[data-ink-color='ink'] { stroke: var(--pdf-pen-ink); }
-
-.pdf-ink-path[data-ink-size='thin'] { stroke-width: 2px; }
-.pdf-ink-path[data-ink-size='medium'] { stroke-width: 3.5px; }
-.pdf-ink-path[data-ink-size='thick'] { stroke-width: 6px; }
 
 .pdf-ink-preview {
   position: fixed;

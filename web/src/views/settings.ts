@@ -68,12 +68,17 @@ interface SettingsCategory {
 }
 
 const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
-  { id: 'reading', title: '阅读与排版', desc: '字号、行距、段距、字体、护眼与屏幕常亮', icon: 'type' },
-  { id: 'appearance', title: '外观与主题', desc: '界面风格、主题、强调色、材质、横幅与今日一句', icon: 'palette' },
-  { id: 'lookup', title: '查词与生词', desc: '长按查词、离线词库、生词本与查词历史', icon: 'book' },
-  { id: 'data', title: '数据与日志', desc: '导入文档、阅读统计、本机存储与诊断日志', icon: 'database' },
-  { id: 'backup', title: '备份与恢复', desc: '导出或恢复本机备份（文档、标注、进度与设置）', icon: 'download' },
-  { id: 'about', title: '关于与更新', desc: '检查更新、自动检查与版本构建信息', icon: 'info' },
+  { id: 'reading', title: '阅读与排版', desc: '字号、行距与护眼排版', icon: 'type' },
+  { id: 'appearance', title: '外观与主题', desc: '主题、强调色、材质与横幅', icon: 'palette' },
+  { id: 'lookup', title: '查词与生词', desc: '长按查词、词库与生词本', icon: 'book' },
+  { id: 'data', title: '数据与日志', desc: '导入、统计与诊断日志', icon: 'database' },
+  { id: 'backup', title: '备份与恢复', desc: '导出或恢复本机备份', icon: 'download' },
+  { id: 'about', title: '关于与更新', desc: '版本、构建信息与更新', icon: 'info' },
+];
+
+const SETTINGS_GROUPS: readonly { title: string; items: readonly SettingsCategory[] }[] = [
+  { title: '阅读与个性', items: SETTINGS_CATEGORIES.slice(0, 3) },
+  { title: '系统与数据', items: SETTINGS_CATEGORIES.slice(3) },
 ];
 
 export function renderSettings(state: State, deps: ViewDeps, activeSection: SettingsSection | null = null): HTMLElement {
@@ -169,7 +174,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
     });
 
     return section(
-      '外观',
+      '界面与视觉',
       'palette',
       settingRow({
         icon: 'book',
@@ -245,7 +250,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
     );
 
     return section(
-      '阅读',
+      '正文排版',
       'type',
       settingRow({
         icon: 'type',
@@ -359,7 +364,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
     });
 
     const data = section(
-      '数据',
+      '本机数据',
       'database',
       settingRow({ icon: 'download', label: '导入文档', desc: '选择 .md / .txt / .pdf 文件', control: importBtn }),
       settingRow({
@@ -461,7 +466,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
     importClipboardBtn.addEventListener('click', () => deps.importBackupClipboard());
 
     return section(
-      '备份与恢复',
+      '本机备份',
       'download',
       settingRow({
         icon: 'download',
@@ -513,7 +518,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
     historyBtn.addEventListener('click', () => deps.openWordbook('history'));
 
     return section(
-      '查词',
+      '查词偏好',
       'book',
       settingRow({
         icon: 'search',
@@ -578,7 +583,7 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
       el('dd', { text: '仅用于检查更新（文档与批注纯本机存储）' }),
     );
     return section(
-      '关于',
+      '版本与更新',
       'info',
       settingRow({
         icon: 'refresh',
@@ -612,28 +617,41 @@ export function renderSettings(state: State, deps: ViewDeps, activeSection: Sett
   if (activeSection === null) {
     // 一级：分类菜单（不再把全部控件挤在一页）
     const menu = el('nav', { class: 'settings-menu', 'data-testid': 'settings-menu', 'aria-label': '设置分类' });
-    for (const item of SETTINGS_CATEGORIES) {
-      const btn = el('button', {
-        class: 'settings-menu__item ui-press',
-        type: 'button',
-        'data-testid': `settings-section-${item.id}`,
-        onclick: () => deps.dispatch({ type: 'nav/push', page: { kind: 'settings-section', section: item.id } }),
-      });
-      btn.append(
-        el('span', { class: 'settings-menu__icon', 'aria-hidden': 'true' }, icon(item.icon)),
+    for (const group of SETTINGS_GROUPS) {
+      const sheet = el('div', { class: 'settings-menu__sheet' });
+      for (const item of group.items) {
+        const btn = el('button', {
+          class: 'settings-menu__item',
+          type: 'button',
+          'data-testid': `settings-section-${item.id}`,
+          onclick: () => deps.dispatch({ type: 'nav/push', page: { kind: 'settings-section', section: item.id } }),
+        });
+        btn.append(
+          el('span', { class: 'settings-menu__icon', 'aria-hidden': 'true' }, icon(item.icon)),
+          el(
+            'span',
+            { class: 'settings-menu__text' },
+            el('span', { class: 'settings-menu__title', text: item.title }),
+            el('span', { class: 'settings-menu__desc', text: item.desc }),
+          ),
+          el('span', { class: 'settings-menu__chevron', 'aria-hidden': 'true' }, icon('chevron')),
+        );
+        sheet.append(btn);
+      }
+      menu.append(
         el(
-          'span',
-          { class: 'settings-menu__text' },
-          el('span', { class: 'settings-menu__title', text: item.title }),
-          el('span', { class: 'settings-menu__desc', text: item.desc }),
+          'section',
+          { class: 'settings-menu__group' },
+          el('h2', { class: 'settings-menu__group-title', text: group.title }),
+          sheet,
         ),
-        el('span', { class: 'settings-menu__chevron', 'aria-hidden': 'true' }, icon('chevron')),
       );
-      menu.append(btn);
     }
+    menu.append(el('p', { class: 'settings-footnote', text: '离线优先 · 文档、批注与设置仅保存在本机' }));
     content.push(menu);
   } else {
     pageTitle = activeMeta?.title ?? '设置';
+    if (activeMeta !== null) content.push(el('p', { class: 'settings-lead', text: activeMeta.desc }));
     if (activeSection === 'appearance') content.push(buildAppearance());
     else if (activeSection === 'reading') content.push(buildReading());
     else if (activeSection === 'lookup') content.push(buildLookup());

@@ -1,7 +1,8 @@
 /**
- * 设置页（阶段 C5）。
+ * 设置页（阶段 C5 / 重设计）。
  *
- * 分区标题 + 「图标 + 标题 + 一行说明 + 控件」的行式布局；
+ * 一级是「编辑目录」：分组标题 + 整宽纸面卡片 + 行式入口；
+ * 二级是同一纸面卡片里的设置行，去掉与顶栏重复的大标题。
  * 控件全部来自 components.ts（.ui-* 令牌化），这里只排布。
  */
 
@@ -9,24 +10,41 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-5);
-  padding: var(--sp-3) var(--sp-4) calc(var(--sp-7) + var(--sp-6));
+  padding: 0 0 calc(var(--sp-7) + var(--sp-6));
 }
 
-/* ── 分区 ─────────────────────────────────────── */
+/* ── 二级页导语 ───────────────────────────────── */
+
+.settings-lead {
+  margin: calc(var(--sp-1) * -1) 0 calc(var(--sp-4) - var(--sp-5));
+  padding: 0 var(--sp-1);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.65;
+  letter-spacing: 0.01em;
+  color: var(--ink-faint);
+}
+
+/* ── 分区卡片 ─────────────────────────────────── */
 
 .settings-section {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 0;
+  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+  border-radius: var(--r-card);
+  background: var(--paper-raised);
+  box-shadow: var(--card-edge), var(--shadow-raised);
 }
 
 .settings-section__title {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  margin: 0 0 var(--sp-1);
-  padding: 0 var(--sp-1);
-  font-family: var(--font-sans);
+  margin: 0;
+  padding: 0 0 var(--sp-2);
+  border-bottom: var(--hairline-width) solid var(--rule);
+  font-family: var(--font-serif);
   font-size: var(--fs-ui-section);
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -50,7 +68,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-1);
+  padding: var(--sp-3) 0;
   border-bottom: var(--hairline-width) solid var(--rule);
 }
 
@@ -62,7 +80,7 @@
   flex: 0 0 20px;
   display: grid;
   place-items: center;
-  margin-top: 2px;
+  margin-top: 1px;
   color: var(--ink-faint);
 }
 
@@ -80,14 +98,16 @@
 }
 
 .settings-row__label {
+  font-family: var(--font-sans);
   font-size: var(--fs-ui-item);
+  font-weight: 600;
   line-height: 1.4;
   color: var(--ink);
 }
 
 .settings-row__desc {
   font-size: var(--fs-ui-desc);
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--ink-faint);
 }
 
@@ -97,15 +117,24 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--sp-2);
-  max-width: 58%;
+  max-width: 56%;
 }
 
 .settings-row__static {
   font-size: var(--fs-ui-desc);
   color: var(--ink-faint);
+  white-space: nowrap;
 }
 
-/* 整行宽的控件（主题网格、语录、预览）单独换行，避免被 58% 卡死 */
+.settings-row__group {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* 整行宽的控件（主题网格、语录、预览）单独换行，避免被 56% 卡死 */
 .settings-row:has(.settings-themes),
 .settings-row:has(.settings-quotes),
 .settings-row:has(.preview) {
@@ -172,7 +201,7 @@
   padding: var(--sp-2) var(--sp-3);
   border: var(--hairline-width) solid var(--rule);
   border-radius: var(--r-md);
-  background: var(--paper-raised);
+  background: var(--paper);
   color: var(--ink);
   font-family: var(--font-serif);
   font-size: 13.5px;
@@ -191,12 +220,77 @@
   color: var(--danger);
 }
 
+/* ── 构建信息（关于页卡片内的内嵌纸面） ─────────── */
+
+.settings-section .build-info {
+  margin: var(--sp-2) 0 var(--sp-3);
+  padding: var(--sp-3);
+  border: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font-size: var(--fs-ui-desc);
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+
+.settings-section .build-info dt {
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+
+.settings-section .build-info dd {
+  margin: 0 0 var(--sp-2);
+}
+
+.settings-section .build-info dd:last-child {
+  margin-bottom: 0;
+}
+
 /* ── 一级分类菜单（二级设置页入口） ─────────────── */
 
 .settings-menu {
   display: flex;
   flex-direction: column;
+  gap: var(--sp-5);
+}
+
+.settings-menu__group {
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-2);
+}
+
+.settings-menu__group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0 var(--sp-1);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.14em;
+  color: var(--ink-faint);
+}
+
+.settings-menu__group-title::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 14px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+.settings-menu__sheet {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-card);
+  background: var(--paper-raised);
+  box-shadow: var(--card-edge), var(--shadow-raised);
+  overflow: hidden;
 }
 
 .settings-menu__item {
@@ -205,31 +299,44 @@
   align-items: center;
   gap: var(--sp-3);
   width: 100%;
-  padding: var(--sp-3) var(--sp-3);
-  border: var(--hairline-width) solid var(--rule);
-  border-radius: var(--r-md);
-  background: var(--paper-raised);
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-bottom: var(--hairline-width) solid var(--rule);
+  border-radius: 0;
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
   text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--motion-fade-dur) var(--ease-out);
+}
+
+.settings-menu__item:last-child {
+  border-bottom: 0;
+}
+
+.settings-menu__item:active {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.settings-menu__item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .settings-menu__icon {
   flex: 0 0 auto;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--r-md);
-  background: var(--accent-soft);
+  width: 22px;
+  height: 22px;
   color: var(--accent);
 }
 
 .settings-menu__icon .icon {
-  width: 19px;
-  height: 19px;
+  width: 20px;
+  height: 20px;
 }
 
 .settings-menu__text {
@@ -237,13 +344,15 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .settings-menu__title {
-  font-size: var(--fs-ui-item);
+  font-family: var(--font-serif);
+  font-size: var(--fs-ui-section);
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
   color: var(--ink);
 }
 
@@ -251,6 +360,9 @@
   font-size: var(--fs-ui-desc);
   line-height: 1.45;
   color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-menu__chevron {
@@ -258,6 +370,7 @@
   display: grid;
   place-items: center;
   color: var(--ink-faint);
+  opacity: 0.8;
 }
 
 .settings-menu__chevron .icon {
@@ -265,12 +378,31 @@
   height: 18px;
 }
 
-/* ── 预览块（沿用 app.css 的 .preview 骨架，这里只补宽度） ── */
+.settings-footnote {
+  margin: calc(var(--sp-3) - var(--sp-5)) 0 0;
+  padding: 0 var(--sp-2);
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: var(--fs-ui-desc);
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+
+/* ── 预览块（沿用 app.css 的 .preview 骨架，卡片内改成纸面色块） ── */
 
 .settings-row .preview {
   width: 100%;
 }
 
+.settings-section > .preview {
+  margin: var(--sp-3) 0 var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
 
 /* ── 控件放不下一行时的纵向布局（任务书 #2）─────────────
  * 3 段及以上的分段控件（材质 / 动效 / 玻璃强度）文字总宽超过右侧可用宽度，
@@ -304,10 +436,10 @@
   flex: 1 0 100%;
   max-width: 100%;
   justify-content: flex-start;
-  margin-top: var(--sp-2);
+  margin-top: var(--sp-1);
 }
 
-/* 强调色色板：6~8 个圆点放不进右侧 58% 宽，同样独占整行 */
+/* 强调色色板：6~8 个圆点放不进右侧 56% 宽，同样独占整行 */
 .settings-row:has([data-testid="accent-palette"]) {
   flex-wrap: wrap;
 }

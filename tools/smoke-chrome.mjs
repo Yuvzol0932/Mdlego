@@ -765,14 +765,26 @@ async function main() {
 
     await evaluate(cdp, sid, `location.hash = '#/settings'; true`);
     await sleep(700);
-    const settingsMenu = await evaluate(cdp, sid, `(() => ({
-      menu: !!document.querySelector('[data-testid="settings-menu"]'),
-      items: ['reading', 'appearance', 'lookup', 'data', 'backup', 'about'].filter((id) => !!document.querySelector('[data-testid="settings-section-' + id + '"]')).length,
-      inlineControls: !!document.querySelector('[data-testid="theme-slate"]') || !!document.querySelector('[data-testid="eye-care-switch"]'),
-      title: document.querySelector('[data-testid="app-title"]')?.textContent ?? '',
-    }))()`);
+    const settingsMenu = await evaluate(cdp, sid, `(() => {
+      const panel = document.querySelector('[data-testid="settings-panel"]');
+      const sheet = document.querySelector('.settings-menu__sheet');
+      const panelRect = panel?.getBoundingClientRect();
+      const sheetRect = sheet?.getBoundingClientRect();
+      return {
+        menu: !!document.querySelector('[data-testid="settings-menu"]'),
+        items: ['reading', 'appearance', 'lookup', 'data', 'backup', 'about'].filter((id) => !!document.querySelector('[data-testid="settings-section-' + id + '"]')).length,
+        inlineControls: !!document.querySelector('[data-testid="theme-slate"]') || !!document.querySelector('[data-testid="eye-care-switch"]'),
+        title: document.querySelector('[data-testid="app-title"]')?.textContent ?? '',
+        groups: document.querySelectorAll('.settings-menu__group-title').length,
+        sheetLeft: sheetRect ? Math.round(sheetRect.left) : -1,
+        sheetRight: sheetRect ? Math.round(window.innerWidth - sheetRect.right) : -1,
+        aligned: panelRect && sheetRect ? Math.abs(panelRect.left - sheetRect.left) < 1 && Math.abs(panelRect.right - sheetRect.right) < 1 : false,
+      };
+    })()`);
     check('设置首页改为分组分类菜单，不再把全部控件堆在一页',
-      settingsMenu.menu && settingsMenu.items === 6 && !settingsMenu.inlineControls && settingsMenu.title === '设置',
+      settingsMenu.menu && settingsMenu.items === 6 && !settingsMenu.inlineControls && settingsMenu.title === '设置'
+      && settingsMenu.groups === 2 && settingsMenu.aligned
+      && settingsMenu.sheetLeft <= 18 && settingsMenu.sheetRight <= 18,
       JSON.stringify(settingsMenu));
     await checkLayout(cdp, sid, '设置页·分类菜单');
     await capture(cdp, sid, 'm2-06-settings');
@@ -797,6 +809,24 @@ async function main() {
     await sleep(500);
     check('设置页有备份入口', await evaluate(cdp, sid,
       `!!document.querySelector('[data-testid="settings-backup-export"]') && !!document.querySelector('[data-testid="settings-backup-import"]')`) === true);
+    const backupLayout = await evaluate(cdp, sid, `(() => {
+      const panel = document.querySelector('[data-testid="settings-panel"]');
+      const card = document.querySelector('.settings-section');
+      const panelRect = panel?.getBoundingClientRect();
+      const cardRect = card?.getBoundingClientRect();
+      return {
+        lead: document.querySelector('.settings-lead')?.textContent ?? '',
+        sectionTitle: document.querySelector('.settings-section__title')?.textContent?.trim() ?? '',
+        appTitle: document.querySelector('[data-testid="app-title"]')?.textContent ?? '',
+        aligned: panelRect && cardRect ? Math.abs(panelRect.left - cardRect.left) < 1 && Math.abs(panelRect.right - cardRect.right) < 1 : false,
+        cardLeft: cardRect ? Math.round(cardRect.left) : -1,
+      };
+    })()`);
+    check('设置二级页使用整宽纸面卡片且不重复顶栏标题',
+      backupLayout.lead.length > 0 && backupLayout.sectionTitle.length > 0
+      && backupLayout.sectionTitle !== backupLayout.appTitle
+      && backupLayout.aligned && backupLayout.cardLeft <= 18,
+      JSON.stringify(backupLayout));
     await checkLayout(cdp, sid, '设置页·备份');
     await capture(cdp, sid, 'e3-01-backup-section');
     await click(cdp, sid, 'backup-export');
@@ -1329,6 +1359,35 @@ async function main() {
       && textInkDraw.paths === 1 && textInkDraw.color === 'blue' && textInkDraw.size === 'thick'
       && textInkDraw.d.includes('M ') && textInkDraw.d.includes(' L ') && !textInkDraw.undoDisabled,
       JSON.stringify(textInkDraw));
+    const textInkScaling = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const measure = () => {
+        const path = document.querySelector('[data-testid^="pdf-ink-text-1-"] path');
+        const textEl = document.querySelector('.pdf-text');
+        const fs = parseFloat(getComputedStyle(textEl).fontSize);
+        const width = parseFloat(path?.style.strokeWidth ?? '0');
+        return { fs, width, ratio: fs > 0 ? width / fs : 0, zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '' };
+      };
+      const before = measure();
+      const out = document.querySelector('[data-testid="pdf-zoom-out"]');
+      out?.click();
+      await sleep(120);
+      out?.click();
+      await sleep(500);
+      const shrunk = measure();
+      document.querySelector('[data-testid="pdf-zoom-label"]')?.click();
+      await sleep(500);
+      const restored = measure();
+      return { before, shrunk, restored };
+    })()`);
+    check('PDF 涂鸦：缩小字号时墨迹描边与文字等比变细',
+      textInkScaling.before.zoom === '100%'
+      && textInkScaling.shrunk.zoom === '50%'
+      && textInkScaling.shrunk.fs < textInkScaling.before.fs
+      && Math.abs(textInkScaling.shrunk.width - textInkScaling.before.width * 0.5) < 0.2
+      && Math.abs(textInkScaling.shrunk.ratio - textInkScaling.before.ratio) < 0.02
+      && Math.abs(textInkScaling.restored.width - textInkScaling.before.width) < 0.2,
+      JSON.stringify(textInkScaling));
     await click(cdp, sid, 'pdf-pen-undo');
     await sleep(300);
     const textUndo = await evaluate(cdp, sid, `({
@@ -1394,16 +1453,56 @@ async function main() {
       fire('pointerup', x0 + 54, y0 + 36);
       await sleep(320);
       const path = document.querySelector('[data-testid="pdf-ink-page-1"] path');
+      const strokeWidth = parseFloat(path?.style.strokeWidth ?? '0');
+      const pageWidth = slot?.clientWidth ?? 0;
       return {
         paths: document.querySelectorAll('[data-testid="pdf-ink-page-1"] path').length,
         color: path?.getAttribute('data-ink-color') ?? '',
         size: path?.getAttribute('data-ink-size') ?? '',
+        strokeWidth,
+        pageWidth,
+        ratio: pageWidth > 0 ? strokeWidth / pageWidth : 0,
       };
     })()`);
     const pageInkDraw = await drawPageInkOnce(941);
     check('PDF 涂鸦：原版页面可绘制并绑定到当前页',
-      pageInkDraw.paths === 1 && pageInkDraw.color === 'green' && pageInkDraw.size === 'thin',
+      pageInkDraw.paths === 1 && pageInkDraw.color === 'green' && pageInkDraw.size === 'thin'
+      && pageInkDraw.strokeWidth > 0,
       JSON.stringify(pageInkDraw));
+    const pageInkScaling = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const measure = () => {
+        const path = document.querySelector('[data-testid="pdf-ink-page-1"] path');
+        const slot = document.querySelector('[data-testid="pdf-page-1"]');
+        const strokeWidth = parseFloat(path?.style.strokeWidth ?? '0');
+        const pageWidth = slot?.clientWidth ?? 0;
+        return {
+          strokeWidth,
+          pageWidth,
+          ratio: pageWidth > 0 ? strokeWidth / pageWidth : 0,
+          zoom: document.querySelector('[data-testid="pdf-zoom-label"]')?.textContent ?? '',
+        };
+      };
+      const before = measure();
+      const out = document.querySelector('[data-testid="pdf-zoom-out"]');
+      out?.click();
+      await sleep(150);
+      out?.click();
+      await sleep(650);
+      const shrunk = measure();
+      document.querySelector('[data-testid="pdf-zoom-label"]')?.click();
+      await sleep(650);
+      const restored = measure();
+      return { before, shrunk, restored };
+    })()`);
+    check('PDF 涂鸦：缩小页面时墨迹描边与页面等比变细',
+      pageInkScaling.before.zoom === '100%'
+      && pageInkScaling.shrunk.zoom === '50%'
+      && pageInkScaling.shrunk.pageWidth < pageInkScaling.before.pageWidth
+      && Math.abs(pageInkScaling.shrunk.strokeWidth - pageInkScaling.before.strokeWidth * 0.5) < 0.15
+      && Math.abs(pageInkScaling.shrunk.ratio - pageInkScaling.before.ratio) < 0.0001
+      && Math.abs(pageInkScaling.restored.strokeWidth - pageInkScaling.before.strokeWidth) < 0.15,
+      JSON.stringify(pageInkScaling));
     await checkLayout(cdp, sid, 'PDF 涂鸦（原版页面）');
     await capture(cdp, sid, 'pdf-03-ink-page');
     await click(cdp, sid, 'pdf-pen-clear');

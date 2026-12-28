@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.1",
-  "versionCode": 1050199,
+  "version": "1.5.2",
+  "versionCode": 1050299,
   "releasedAt": "2026-12-28",
   "notes": [
-    "大幅精简 APK 体积：只保留现代 Android 手机通用的 arm64-v8a 架构，移除多余三套 ML Kit 原生识别库，安装包从约 60 MB 降到约 31 MB",
-    "扫描版 PDF 不再一打开就自动识别并跳转文字重排：先停留在原版页面，顶部提示可点击「转为文字」或「暂不转换」；已有识别缓存时同样先询问是否「进入文字阅读」",
-    "暂不转换后仍可从阅读模式菜单选择文本重排开始识别；识别中的停止、继续与缓存断点续传保持可用"
+    "设置页视觉重做：分类入口改为与顶栏同宽的分组纸面卡片，恢复统一的杂志排版与纸感设计语言；二级页使用整宽卡片、去掉重复标题并增加导语",
+    "修复 PDF 涂鸦缩放时粗细不一致：缩小页面或字号时墨迹描边与内容等比变细，放大还原后恢复原粗细；笔迹预览与落笔宽度保持一致",
+    "保留 v1.5.1 的 arm64-v8a 精简安装包与扫描版 PDF 手动选择转换流程"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.5.1",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.5.2",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.2/mdlego-1.5.2-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.2/mdlego-1.5.2-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.2/mdlego-1.5.2-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.2/mdlego-1.5.2-android.apk"
     }
   ]
 }

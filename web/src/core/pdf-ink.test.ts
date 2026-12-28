@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   inkStrokePathD,
+  inkStrokePixelPathD,
   normalizeInkPoint,
   PDF_INK_COLORS,
   PDF_INK_SIZES,
@@ -37,6 +38,15 @@ describe('PDF 涂鸦墨迹纯逻辑', () => {
       .toBe('M 0 0 L 0.5 0.25 L 1 0.5');
     expect(inkStrokePathD([{ x: 0.2, y: 0.3 }])).toBe('M 0.2 0.3 L 0.2 0.3');
     expect(inkStrokePathD([])).toBe('');
+  });
+
+  it('按锚定框当前 CSS 像素尺寸换算路径，使墨迹随页面/字号一起缩放', () => {
+    expect(inkStrokePixelPathD([{ x: 0.25, y: 0.5 }, { x: 1, y: 1 }], 200, 400))
+      .toBe('M 50 200 L 200 400');
+    expect(inkStrokePixelPathD([{ x: 0.1, y: 0.2 }], 100, 50))
+      .toBe('M 10 10 L 10 10');
+    expect(inkStrokePixelPathD([{ x: 0.1, y: 0.2 }], 0, 50)).toBe('');
+    expect(inkStrokePixelPathD([{ x: 0.1, y: 0.2 }], 100, 0)).toBe('');
   });
 
   it('从存储读回时清洗损坏条目，保留合法的页面/文本块锚点笔迹', () => {

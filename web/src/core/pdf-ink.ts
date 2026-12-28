@@ -34,7 +34,7 @@ export interface PdfInkStroke {
 export const PDF_INK_COLORS: readonly PdfInkColor[] = ['red', 'blue', 'green', 'orange', 'violet', 'ink'];
 export const PDF_INK_SIZES: readonly PdfInkSize[] = ['thin', 'medium', 'thick'];
 
-/** 三档笔触宽度（CSS 像素；配合 SVG vector-effect: non-scaling-stroke 使用）。 */
+/** 三档笔触基准宽度（CSS 像素；按页面/字号缩放比例等比放大缩小）。 */
 export const PDF_INK_WIDTH_PX: Readonly<Record<PdfInkSize, number>> = {
   thin: 2,
   medium: 3.5,
@@ -120,6 +120,16 @@ export function inkStrokePathD(points: readonly PdfInkPoint[]): string {
     d += ` L ${fmt(point.x)} ${fmt(point.y)}`;
   }
   return d;
+}
+
+/** SVG path 的 d 属性：按锚定框当前 CSS 像素尺寸换算，使墨迹与内容一起缩放。 */
+export function inkStrokePixelPathD(
+  points: readonly PdfInkPoint[],
+  width: number,
+  height: number,
+): string {
+  if (!(width > 0) || !(height > 0)) return '';
+  return inkStrokePathD(points.map((point) => ({ x: point.x * width, y: point.y * height })));
 }
 
 /** 清洗从存储读回的墨迹，丢弃损坏/越界条目而不是让整页批注打不开。 */

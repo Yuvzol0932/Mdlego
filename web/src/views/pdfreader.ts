@@ -31,7 +31,7 @@ import { extractPdfReflow } from '../data/pdftext';
 import { loadPdfInk, savePdfInkPage } from '../data/pdfink';
 import type { PdfReflowDocument, PdfReflowPage, PdfTextBlock } from '../core/pdf-text';
 import {
-  inkStrokePathD,
+  inkStrokePixelPathD,
   normalizeInkPoint,
   PDF_INK_COLORS,
   PDF_INK_COLOR_LABELS,
@@ -59,6 +59,8 @@ const RENDER_BUFFER_RATIO = 0.5;
 /** 文本重排模式的字号缩放上限（相对 100%）。 */
 const TEXT_ZOOM_MAX = 2.5;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+/** 正文默认字号 18px：文本重排里墨迹可按当前字号相对它等比缩放。 */
+const PDF_INK_REF_FONT_PX = 18;
 
 interface ActiveInkStroke {
   readonly pointerId: number;
@@ -1069,6 +1071,20 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     return (docInk.get(page) ?? []).some((stroke) => stroke.mode === mode);
   }
 
+  /**
+   * 墨迹等比缩放系数：原版页面跟随页面相对适应宽度的比例，文本重排跟随当前字号。
+   * 墨迹的 SVG 路径按锚定框当前 CSS 像素坐标重绘，描边宽度乘上这个系数，
+   * 这样缩小页面/字号时笔迹和内容一起变细，不会出现「页面缩了笔还那么粗」。
+   */
+  function inkStrokeScale(mode: PdfInkMode): number {
+    if (mode === 'text') {
+      const fontSize = parseFloat(getComputedStyle(textRoot).fontSize);
+      return Number.isFinite(fontSize) && fontSize > 0 ? fontSize / PDF_INK_REF_FONT_PX : zoom;
+    }
+    const fit = fitWidthScale(baseSize.width, availableBox().width);
+    return fit > 0 ? lastScale / fit : 1;
+  }
+
   function syncInkUi(): void {
     for (const [color, btn] of inkColorButtons) btn.setAttribute('aria-pressed', color === inkColor ? 'true' : 'false');
     for (const [size, btn] of inkSizeButtons) btn.setAttribute('aria-pressed', size === inkSize ? 'true' : 'false');
@@ -1082,20 +1098,25 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     svg.setAttribute('class', 'pdf-ink-layer');
     svg.setAttribute('data-ink-layer', layer);
     svg.setAttribute('data-testid', testId);
-    svg.setAttribute('viewBox', '0 0 1 1');
-    svg.setAttribute('preserveAspectRatio', 'none');
     svg.setAttribute('aria-hidden', 'true');
     return svg;
   }
 
-  function appendInkPaths(layer: SVGSVGElement, strokes: readonly PdfInkStroke[]): void {
+  function appendInkPaths(
+    layer: SVGSVGElement,
+    strokes: readonly PdfInkStroke[],
+    width: number,
+    height: number,
+    strokeScale: number,
+  ): void {
     for (const stroke of strokes) {
       const path = document.createElementNS(SVG_NS, 'path');
       path.setAttribute('class', 'pdf-ink-path');
-      path.setAttribute('d', inkStrokePathD(stroke.points));
+      path.setAttribute('d', inkStrokePixelPathD(stroke.points, width, height));
       path.setAttribute('data-ink-color', stroke.color);
       path.setAttribute('data-ink-size', stroke.size);
       path.setAttribute('data-ink-id', stroke.id);
+      path.style.strokeWidth = `${PDF_INK_WIDTH_PX[stroke.size] * strokeScale}px`;
       layer.append(path);
     }
   }
@@ -1114,7 +1135,11 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     if (layer === null) return;
     if (layer.parentElement !== slot) slot.append(layer);
     layer.replaceChildren();
-    if (strokes.length > 0) appendInkPaths(layer, strokes);
+    if (strokes.length === 0) return;
+    const width = slot.clientWidth;
+    const height = slot.clientHeight;
+    if (!(width > 0) || !(height > 0)) return;
+    appendInkPaths(layer, strokes, width, height, inkStrokeScale('page'));
   }
 
   function paintTextInk(page: number): void {
@@ -1136,11 +1161,16 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       list.push(stroke);
       grouped.set(target, list);
     }
+    const strokeScale = inkStrokeScale('text');
     for (const [target, list] of grouped) {
-      const layer = createInkLayer('text', `pdf-ink-text-${page}-${target}`);
-      appendInkPaths(layer, list);
       const anchor = target >= 0 ? blocks[target] : section;
-      if (anchor !== undefined) anchor.append(layer);
+      if (anchor === undefined) continue;
+      const width = anchor.clientWidth;
+      const height = anchor.clientHeight;
+      if (!(width > 0) || !(height > 0)) continue;
+      const layer = createInkLayer('text', `pdf-ink-text-${page}-${target}`);
+      appendInkPaths(layer, list, width, height, strokeScale);
+      anchor.append(layer);
     }
   }
 
@@ -1257,7 +1287,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     const color = getComputedStyle(pageRoot).getPropertyValue(`--pdf-pen-${stroke.color}`).trim();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
-    ctx.lineWidth = PDF_INK_WIDTH_PX[stroke.size];
+    ctx.lineWidth = PDF_INK_WIDTH_PX[stroke.size] * inkStrokeScale(stroke.mode);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     const rect = stroke.rect;
@@ -1682,6 +1712,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     updateZoomUi();
     updateNavButtons();
     measureOffsets();
+    repaintAllTextInk();
     if (render) renderVisible();
     paintProgress();
   }
@@ -1710,6 +1741,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     updateZoomUi();
     updateNavButtons();
     measureOffsets();
+    repaintAllPageInk();
     if (render) renderVisible();
     paintProgress();
   }
