@@ -375,9 +375,13 @@ export interface State {
 /** 一级 tab（书架 / 搜索 / 统计 / 设置；kit 仅开发构建可见）。 */
 export type Tab = 'shelf' | 'search' | 'stats' | 'settings' | 'kit';
 
-/** 页面栈里的一页：一级 tab 或二级阅读页。 */
+/** 设置页的二级分类（首页只展示分类菜单，点进去才是具体控件）。 */
+export type SettingsSection = 'appearance' | 'reading' | 'lookup' | 'data' | 'backup' | 'about';
+
+/** 页面栈里的一页：一级 tab、设置二级页或阅读/编辑二级页。 */
 export type Page =
   | { readonly kind: 'tab'; readonly tab: Tab }
+  | { readonly kind: 'settings-section'; readonly section: SettingsSection }
   | { readonly kind: 'reader'; readonly docId: string }
   | { readonly kind: 'editor'; readonly docId: string };
 

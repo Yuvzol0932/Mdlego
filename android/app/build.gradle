@@ -77,6 +77,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // 离线扫描版 PDF 文字识别：中文 + 拉丁字母内置模型（不依赖 Google Play 服务联网下载）
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
 }

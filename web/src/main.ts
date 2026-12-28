@@ -128,6 +128,36 @@ import { createShelfPage } from './views/shelf';
 import { renderStats } from './views/stats';
 
 /** 把排版设置写进根节点属性。CSS 据此选择档位，JS 不碰具体像素值。 */
+// 旧版 Android WebView（Chromium < 119）没有 Promise.withResolvers，pdf.js 6 依赖它
+type WithResolvers = <T>(this: PromiseConstructor) => {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason?: unknown) => void;
+};
+const PromiseCtor = Promise as PromiseConstructor & { withResolvers?: WithResolvers };
+if (typeof PromiseCtor.withResolvers !== 'function') {
+  PromiseCtor.withResolvers = function withResolvers<T>(this: PromiseConstructor) {
+    let resolve!: (value: T | PromiseLike<T>) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+}
+type UrlParse = (url: string | URL, base?: string | URL) => URL | null;
+const UrlCtor = URL as typeof URL & { parse?: UrlParse };
+if (typeof UrlCtor.parse !== 'function') {
+  UrlCtor.parse = function parse(url: string | URL, base?: string | URL): URL | null {
+    try {
+      return new URL(url, base);
+    } catch {
+      return null;
+    }
+  };
+}
+
 function applyTypePrefs(prefs: TypePrefs): void {
   const attrs = typeAttributes(prefs);
   const root = document.documentElement;
@@ -2400,6 +2430,13 @@ async function bootstrap(): Promise<void> {
         const doc = state.docs.find((d) => d.id === page.docId);
         return isPdfDoc(doc) ? createPdfReaderPage(state, deps) : createReaderPage(state, deps);
       }
+      if (page.kind === 'settings-section') {
+        return signaturePage(
+          (s) => renderSettings(s, deps, page.section),
+          (s) => JSON.stringify({ ...s.settings, glassLevel: 0 }) + `|${s.nav.pages.length}|diag:${diagnosticsCount()}|section:${page.section}`,
+          state,
+        );
+      }
       if (page.kind === 'editor') return createEditorPage(state, deps, page.docId);
       if (page.tab === 'kit' && KIT_ENABLED) {
         return signaturePage(
@@ -2556,6 +2593,7 @@ async function bootstrap(): Promise<void> {
   /** hash 只是导航状态的镜像（保留深链）；写 hash 用 replaceState，不触发 hashchange。 */
   function hashFor(state: State): string {
     const top = topPage(state.nav);
+    if (top.kind === 'settings-section') return '#/settings';
     if (top.kind === 'tab') {
       if (top.tab === 'settings') return '#/settings';
       if (top.tab === 'search') return '#/search';
@@ -2572,6 +2610,7 @@ async function bootstrap(): Promise<void> {
    */
   function tabIndicatorIndex(state: State): number {
     const top = topPage(state.nav);
+    if (top.kind === 'settings-section') return 4;
     if (top.kind !== 'tab') return 0;
     if (top.tab === 'search') return 1;
     if (top.tab === 'stats') return 3;
@@ -2629,7 +2668,10 @@ async function bootstrap(): Promise<void> {
     //   #/search、#/stats、#/settings → switchTab；离开这些 hash → 回书架。
     // （从阅读页进设置走的是 more 菜单里的 nav/push，不经过 hash。）
     if (want === null) {
-      if (here !== null && here !== 'shelf') deps.dispatch({ type: 'nav/tab', tab: 'shelf' });
+      // 设置二级页压在 tab 栈上时 top.kind 不是 tab，也一样要能通过 #/ 回到书架
+      if (top.kind === 'settings-section' || (here !== null && here !== 'shelf')) {
+        deps.dispatch({ type: 'nav/tab', tab: 'shelf' });
+      }
       return;
     }
     if (want !== here) deps.dispatch({ type: 'nav/tab', tab: want });

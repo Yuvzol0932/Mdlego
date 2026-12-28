@@ -99,7 +99,10 @@ function setup(): Rig {
     createPage: (page, state: State) => {
       if (page.kind === 'reader') return createReaderPage(state, deps);
       if (page.kind === 'editor') return createShelfPage(state, deps);
-      if (page.tab === 'settings') {
+      if (page.kind === 'settings-section') {
+        return signaturePage((s) => renderSettings(s, deps, page.section), (s) => JSON.stringify(s.settings) + page.section, state);
+      }
+      if (page.kind === 'tab' && page.tab === 'settings') {
         return signaturePage((s) => renderSettings(s, deps), (s) => JSON.stringify(s.settings), state);
       }
       return createShelfPage(state, deps);

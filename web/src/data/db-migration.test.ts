@@ -109,10 +109,25 @@ describe('STORE_SCHEMA / storesForVersion：v1 与 v2 的仓库描述', () => {
     expect(pdfs?.indexes).toEqual([]);
   });
 
-  it('DB_VERSION 是 3，且当前版本要建的表就是 v3 描述', () => {
-    expect(DB_VERSION).toBe(3);
-    expect(storesForVersion(DB_VERSION)).toEqual(storesForVersion(3));
-    expect(Object.keys(STORE_SCHEMA)).toEqual(['1', '2', '3']);
+  it('v4 在 v3 六张表之外只多 pdfOcr 与 pdfInk，v3 老表描述逐字段不变', () => {
+    expect(storeNames(4)).toEqual(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs', 'pdfOcr', 'pdfInk']);
+    for (const v3Store of storesForVersion(3)) {
+      expect(findStore(4, v3Store.name)).toEqual(v3Store);
+    }
+  });
+
+  it('pdfOcr / pdfInk：复合主键 [docId,page]，按 by_doc 索引查询', () => {
+    for (const name of ['pdfOcr', 'pdfInk'] as const) {
+      const store = findStore(4, name);
+      expect(store?.keyPath).toEqual(['docId', 'page']);
+      expect(store?.indexes).toEqual([{ name: 'by_doc', keyPath: 'docId' }]);
+    }
+  });
+
+  it('DB_VERSION 是 4，且当前版本要建的表就是 v4 描述', () => {
+    expect(DB_VERSION).toBe(4);
+    expect(storesForVersion(DB_VERSION)).toEqual(storesForVersion(4));
+    expect(Object.keys(STORE_SCHEMA)).toEqual(['1', '2', '3', '4']);
   });
 
   it('未知版本没有仓库描述（不会凭空建表）', () => {
@@ -191,11 +206,32 @@ describe('applyUpgrade：按描述建表，只补缺失、不删不改已有仓�
     applyUpgrade(db, 3, 3);
     expect(created).toEqual([]);
   });
+
+  it('全新安装 0 → v4：按 v1..v4 描述建齐八张表（含 pdfOcr/pdfInk）', () => {
+    const { db, created } = fakeDb();
+    applyUpgrade(db, 0, 4);
+    expect(created.map((store) => store.name)).toEqual(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs', 'pdfOcr', 'pdfInk']);
+    expect(created.find((store) => store.name === 'pdfOcr')?.keyPath).toEqual(['docId', 'page']);
+    expect(created.find((store) => store.name === 'pdfInk')?.indexes).toEqual([{ name: 'by_doc', keyPath: 'docId' }]);
+  });
+
+  it('v3 老库 3 → v4：只补建 pdfOcr/pdfInk，六张老表连碰都不碰', () => {
+    const { db, created, names } = fakeDb(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs']);
+    applyUpgrade(db, 3, 4);
+    expect(created.map((store) => store.name)).toEqual(['pdfOcr', 'pdfInk']);
+    expect([...names].sort()).toEqual(['docs', 'marks', 'meta', 'pdfInk', 'pdfOcr', 'pdfs', 'sessions', 'tasks']);
+  });
+
+  it('已经是 v4 再打开（4 → 4）：什么也不建，幂等', () => {
+    const { db, created } = fakeDb(['docs', 'marks', 'tasks', 'meta', 'sessions', 'pdfs', 'pdfOcr', 'pdfInk']);
+    applyUpgrade(db, 4, 4);
+    expect(created).toEqual([]);
+  });
 });
 
 describe('deleteDoc 仓库边界', () => {
-  it('deleteDoc 清理 docs/marks/tasks/pdfs，刻意保留 sessions 统计历史', () => {
-    expect(DELETE_DOC_STORES).toEqual(['docs', 'marks', 'tasks', 'pdfs']);
+  it('deleteDoc 清理 docs/marks/tasks/pdfs/pdfOcr/pdfInk，刻意保留 sessions 统计历史', () => {
+    expect(DELETE_DOC_STORES).toEqual(['docs', 'marks', 'tasks', 'pdfs', 'pdfOcr', 'pdfInk']);
     expect(DELETE_DOC_STORES).not.toContain('sessions');
   });
 });

@@ -37,6 +37,8 @@ const SAMPLE_MD = join(ROOT, 'artifacts', '.smoke-sample.md');
 
 /** 导入用的最小两页 PDF（现场组装，带正确 xref 偏移，避免往仓库塞二进制夹具）。 */
 const SAMPLE_PDF = join(ROOT, 'artifacts', '.smoke-sample.pdf');
+/** 无文本层的合成扫描版 PDF：验证离线 OCR、文字重排与逐页缓存。 */
+const SAMPLE_SCANNED_PDF = join(ROOT, 'tools', 'fixtures', 'scanned-ocr-sample.pdf');
 function buildSamplePdf() {
   const pages = [
     [
@@ -730,6 +732,8 @@ async function main() {
 
     await evaluate(cdp, sid, `location.hash = '#/settings'; true`);
     await sleep(900);
+    await click(cdp, sid, 'settings-section-lookup');
+    await sleep(500);
     check('设置页显示生词本数量', await evaluate(cdp, sid,
       `document.querySelector('[data-testid="settings-wordbook-open"]')?.textContent?.includes('1')`) === true);
     check('设置页显示查词历史数量', await evaluate(cdp, sid,
@@ -761,16 +765,36 @@ async function main() {
 
     await evaluate(cdp, sid, `location.hash = '#/settings'; true`);
     await sleep(700);
+    const settingsMenu = await evaluate(cdp, sid, `(() => ({
+      menu: !!document.querySelector('[data-testid="settings-menu"]'),
+      items: ['reading', 'appearance', 'lookup', 'data', 'backup', 'about'].filter((id) => !!document.querySelector('[data-testid="settings-section-' + id + '"]')).length,
+      inlineControls: !!document.querySelector('[data-testid="theme-slate"]') || !!document.querySelector('[data-testid="eye-care-switch"]'),
+      title: document.querySelector('[data-testid="app-title"]')?.textContent ?? '',
+    }))()`);
+    check('设置首页改为分组分类菜单，不再把全部控件堆在一页',
+      settingsMenu.menu && settingsMenu.items === 6 && !settingsMenu.inlineControls && settingsMenu.title === '设置',
+      JSON.stringify(settingsMenu));
+    await checkLayout(cdp, sid, '设置页·分类菜单');
+    await capture(cdp, sid, 'm2-06-settings');
+    await click(cdp, sid, 'settings-section-about');
+    await sleep(500);
+    check('设置二级页显示分组标题', await evaluate(cdp, sid,
+      `document.querySelector('[data-testid="app-title"]')?.textContent === '关于与更新'`) === true);
     const version = await evaluate(cdp, sid, `document.querySelector('[data-testid="build-version"]')?.textContent ?? ''`);
     // 允许语义化预发布段：1.0.0-rc.2（此前只认 x.y.z，rc 版本会被误报）
     check('设置页显示版本号', /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version), version);
     const buildId = await evaluate(cdp, sid, `document.querySelector('[data-testid="build-id"]')?.textContent ?? ''`);
     check('设置页显示构建指纹', buildId.length > 5, buildId);
-    await checkLayout(cdp, sid, '设置页');
-    await capture(cdp, sid, 'm2-06-settings');
+    await checkLayout(cdp, sid, '设置页·关于与更新');
+    await click(cdp, sid, 'back-home');
+    await sleep(450);
+    check('设置二级页返回分类菜单', await evaluate(cdp, sid,
+      `!!document.querySelector('[data-testid="settings-menu"]') && document.querySelector('[data-testid="app-title"]')?.textContent === '设置'`) === true);
 
     // ── 阶段 E3：备份与恢复 ──
     console.log('\n【备份与恢复】');
+    await click(cdp, sid, 'settings-section-backup');
+    await sleep(500);
     check('设置页有备份入口', await evaluate(cdp, sid,
       `!!document.querySelector('[data-testid="settings-backup-export"]') && !!document.querySelector('[data-testid="settings-backup-import"]')`) === true);
     await checkLayout(cdp, sid, '设置页·备份');
@@ -812,6 +836,8 @@ async function main() {
     })()`);
     await evaluate(cdp, sid, `location.hash = '#/settings'; true`);
     await sleep(700);
+    await click(cdp, sid, 'settings-section-backup');
+    await sleep(450);
     await click(cdp, sid, 'backup-import-clipboard');
     await sleep(700);
     const invalidToast = await evaluate(cdp, sid,
@@ -877,6 +903,8 @@ async function main() {
     console.log('\n【阅读增强】');
     await evaluate(cdp, sid, `location.hash = '#/settings'; true`);
     await sleep(900);
+    await click(cdp, sid, 'settings-section-reading');
+    await sleep(500);
     await click(cdp, sid, 'eye-care-switch');
     await sleep(500);
     check('护眼模式写入 html 属性', await evaluate(cdp, sid,
@@ -1246,6 +1274,271 @@ async function main() {
       JSON.stringify(textPinch));
     await checkLayout(cdp, sid, 'PDF 文本重排捏合后');
     await capture(cdp, sid, 'pdf-02-text-scroll');
+
+    // ── PDF 自由涂鸦批注：颜色/粗细、预览、撤销、清空与刷新后记忆 ──
+    await click(cdp, sid, 'pdf-zoom-label');
+    await sleep(500);
+    await evaluate(cdp, sid, `window.scrollTo(0, 0); true`);
+    await sleep(500);
+    await click(cdp, sid, 'pdf-pen-toggle');
+    await sleep(250);
+    await click(cdp, sid, 'pdf-pen-color-blue');
+    await click(cdp, sid, 'pdf-pen-size-thick');
+    await sleep(150);
+    const textInkDraw = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const root = document.querySelector('[data-testid="shell"]');
+      const stage = document.querySelector('.pdf-stage');
+      const section = document.querySelector('[data-testid="pdf-text-page-1"]');
+      const blocks = [...section.querySelectorAll('[data-text-block]')];
+      const block = blocks.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top > 130 && r.bottom < window.innerHeight - 170;
+      }) ?? blocks[0];
+      const r = block.getBoundingClientRect();
+      const x0 = r.left + Math.min(r.width * 0.2, 80);
+      const y0 = r.top + Math.min(r.height / 2, 18);
+      const fire = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: 931, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true,
+      }));
+      fire('pointerdown', x0, y0);
+      fire('pointermove', x0 + 28, y0 + 2);
+      fire('pointermove', x0 + 70, y0 + 10);
+      await sleep(60);
+      const preview = document.querySelector('[data-testid="pdf-ink-preview"]');
+      const previewShown = preview !== null && preview.hidden === false;
+      fire('pointerup', x0 + 70, y0 + 10);
+      await sleep(350);
+      const path = document.querySelector('[data-testid^="pdf-ink-text-1-"] path');
+      return {
+        pen: root?.getAttribute('data-pen') ?? '',
+        barShown: document.querySelector('[data-testid="pdf-ink-bar"]')?.hidden === false,
+        pressed: document.querySelector('[data-testid="pdf-pen-toggle"]')?.getAttribute('aria-pressed') ?? '',
+        previewShown,
+        previewHiddenAfter: document.querySelector('[data-testid="pdf-ink-preview"]')?.hidden !== false,
+        paths: document.querySelectorAll('[data-testid^="pdf-ink-text-1-"] path').length,
+        color: path?.getAttribute('data-ink-color') ?? '',
+        size: path?.getAttribute('data-ink-size') ?? '',
+        d: path?.getAttribute('d') ?? '',
+        undoDisabled: document.querySelector('[data-testid="pdf-pen-undo"]')?.disabled === true,
+      };
+    })()`);
+    check('PDF 涂鸦：文本重排模式可调颜色/粗细并自由绘制',
+      textInkDraw.pen === '1' && textInkDraw.barShown && textInkDraw.pressed === 'true'
+      && textInkDraw.previewShown && textInkDraw.previewHiddenAfter
+      && textInkDraw.paths === 1 && textInkDraw.color === 'blue' && textInkDraw.size === 'thick'
+      && textInkDraw.d.includes('M ') && textInkDraw.d.includes(' L ') && !textInkDraw.undoDisabled,
+      JSON.stringify(textInkDraw));
+    await click(cdp, sid, 'pdf-pen-undo');
+    await sleep(300);
+    const textUndo = await evaluate(cdp, sid, `({
+      paths: document.querySelectorAll('[data-testid^="pdf-ink-text-1-"] path').length,
+      toast: document.querySelector('[data-testid="toast"]')?.textContent ?? '',
+    })`);
+    check('PDF 涂鸦：撤销可移除上一笔',
+      textUndo.paths === 0 && textUndo.toast.includes('撤销'), JSON.stringify(textUndo));
+    const textInkAgain = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const stage = document.querySelector('.pdf-stage');
+      const section = document.querySelector('[data-testid="pdf-text-page-1"]');
+      const blocks = [...section.querySelectorAll('[data-text-block]')];
+      const block = blocks.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.top > 130 && r.bottom < window.innerHeight - 170;
+      }) ?? blocks[0];
+      const r = block.getBoundingClientRect();
+      const x0 = r.left + Math.min(r.width * 0.2, 80);
+      const y0 = r.top + Math.min(r.height / 2, 18);
+      const fire = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: 932, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true,
+      }));
+      fire('pointerdown', x0, y0);
+      fire('pointermove', x0 + 45, y0 + 8);
+      fire('pointerup', x0 + 45, y0 + 8);
+      await sleep(300);
+      return document.querySelectorAll('[data-testid^="pdf-ink-text-1-"] path').length;
+    })()`);
+    check('PDF 涂鸦：撤销后可以继续绘制', textInkAgain === 1, String(textInkAgain));
+    await checkLayout(cdp, sid, 'PDF 涂鸦（文本重排）');
+    await capture(cdp, sid, 'pdf-03-ink-text');
+    await click(cdp, sid, 'pdf-pen-done');
+    await sleep(250);
+    check('PDF 涂鸦：点完成退出画笔并恢复底栏',
+      await evaluate(cdp, sid, `document.querySelector('[data-testid="shell"]')?.getAttribute('data-pen') === '0'
+        && document.querySelector('[data-testid="pdf-ink-bar"]')?.hidden === true
+        && document.querySelector('[data-testid="pdf-pen-toggle"]')?.getAttribute('aria-pressed') === 'false'
+        && document.querySelector('[data-testid="pdf-pen-toggle"]') !== null`) === true);
+
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(250);
+    await click(cdp, sid, 'pdf-content-page');
+    await sleep(900);
+    await click(cdp, sid, 'pdf-pen-toggle');
+    await sleep(200);
+    await click(cdp, sid, 'pdf-pen-color-green');
+    await click(cdp, sid, 'pdf-pen-size-thin');
+    await sleep(120);
+    const drawPageInkOnce = async (pointerId) => evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const stage = document.querySelector('.pdf-stage');
+      const slot = document.querySelector('[data-testid="pdf-page-1"]');
+      const r = slot.getBoundingClientRect();
+      const x0 = r.left + r.width * 0.25;
+      const y0 = r.top + 90;
+      const fire = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, {
+        pointerId: ${pointerId}, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true,
+      }));
+      fire('pointerdown', x0, y0);
+      fire('pointermove', x0 + 26, y0 + 14);
+      fire('pointermove', x0 + 54, y0 + 36);
+      fire('pointerup', x0 + 54, y0 + 36);
+      await sleep(320);
+      const path = document.querySelector('[data-testid="pdf-ink-page-1"] path');
+      return {
+        paths: document.querySelectorAll('[data-testid="pdf-ink-page-1"] path').length,
+        color: path?.getAttribute('data-ink-color') ?? '',
+        size: path?.getAttribute('data-ink-size') ?? '',
+      };
+    })()`);
+    const pageInkDraw = await drawPageInkOnce(941);
+    check('PDF 涂鸦：原版页面可绘制并绑定到当前页',
+      pageInkDraw.paths === 1 && pageInkDraw.color === 'green' && pageInkDraw.size === 'thin',
+      JSON.stringify(pageInkDraw));
+    await checkLayout(cdp, sid, 'PDF 涂鸦（原版页面）');
+    await capture(cdp, sid, 'pdf-03-ink-page');
+    await click(cdp, sid, 'pdf-pen-clear');
+    await sleep(280);
+    const pageInkCleared = await evaluate(cdp, sid, `document.querySelectorAll('[data-testid="pdf-ink-page-1"] path').length`);
+    check('PDF 涂鸦：清空本页可移除本页墨迹', pageInkCleared === 0, String(pageInkCleared));
+    const pageInkAgain = await drawPageInkOnce(942);
+    check('PDF 涂鸦：清空后可重新绘制', pageInkAgain.paths === 1 && pageInkAgain.color === 'green', JSON.stringify(pageInkAgain));
+    await click(cdp, sid, 'pdf-pen-done');
+    await sleep(250);
+
+    // 刷新页面后重开同一份 PDF：文本重排与原版页面的批注都要记得
+    await click(cdp, sid, 'back-to-shelf');
+    await sleep(900);
+    await evaluate(cdp, sid, `location.reload(); true`);
+    await sleep(1800);
+    await evaluate(cdp, sid, `(() => {
+      const card = [...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('smoke-sample'));
+      if (card) card.click();
+      return !!card;
+    })()`);
+    await evaluate(cdp, sid, `(async () => {
+      for (let i = 0; i < 40; i += 1) {
+        if (document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') === 'text') return true;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return false;
+    })()`);
+    await sleep(900);
+    const restoredTextInk = await evaluate(cdp, sid, `(() => {
+      const path = document.querySelector('[data-testid^="pdf-ink-text-1-"] path');
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        paths: document.querySelectorAll('[data-testid^="pdf-ink-text-1-"] path').length,
+        color: path?.getAttribute('data-ink-color') ?? '',
+        size: path?.getAttribute('data-ink-size') ?? '',
+      };
+    })()`);
+    check('PDF 涂鸦：刷新后文本重排批注仍被记住',
+      restoredTextInk.content === 'text' && restoredTextInk.paths === 1
+      && restoredTextInk.color === 'blue' && restoredTextInk.size === 'thick',
+      JSON.stringify(restoredTextInk));
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(250);
+    await click(cdp, sid, 'pdf-content-page');
+    await sleep(1000);
+    const restoredPageInk = await evaluate(cdp, sid, `(() => {
+      const path = document.querySelector('[data-testid="pdf-ink-page-1"] path');
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        paths: document.querySelectorAll('[data-testid="pdf-ink-page-1"] path').length,
+        color: path?.getAttribute('data-ink-color') ?? '',
+        size: path?.getAttribute('data-ink-size') ?? '',
+      };
+    })()`);
+    check('PDF 涂鸦：刷新后原版页面批注仍被记住',
+      restoredPageInk.content === 'page' && restoredPageInk.paths === 1
+      && restoredPageInk.color === 'green' && restoredPageInk.size === 'thin',
+      JSON.stringify(restoredPageInk));
+    await checkLayout(cdp, sid, 'PDF 批注恢复（原版页面）');
+
+    await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);
+    await sleep(900);
+
+    // ── 扫描版 PDF 离线 OCR：自动转文字、整页阅读与缓存 ──
+    console.log('\n【扫描版 PDF OCR 文字化】');
+    await click(cdp, sid, 'import-file');
+    await sleep(400);
+    const { root: scanDomRoot } = await cdp.send('DOM.getDocument', {}, sid);
+    const { nodeId: scanInputId } = await cdp.send(
+      'DOM.querySelector',
+      { nodeId: scanDomRoot.nodeId, selector: 'input[type=file]' },
+      sid,
+    );
+    if (!scanInputId) throw new Error('扫描版 PDF 导入未创建文件输入框');
+    await cdp.send('DOM.setFileInputFiles', { files: [SAMPLE_SCANNED_PDF], nodeId: scanInputId }, sid);
+    await sleep(1700);
+    const scanCardFound = await evaluate(cdp, sid,
+      `!![...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('scanned-ocr-sample'))`);
+    check('扫描版 PDF 导入后出现在书架', scanCardFound === true);
+    await evaluate(cdp, sid, `(() => {
+      const card = [...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('scanned-ocr-sample'));
+      if (card) card.click();
+      return !!card;
+    })()`);
+    const scanResult = await evaluate(cdp, sid, `(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let i = 0; i < 160; i += 1) {
+        const text = [...document.querySelectorAll('.pdf-text__page')].map((s) => s.innerText ?? '').join('\\n');
+        if (text.includes('Chapter One') && text.includes('Chapter Two')) break;
+        await sleep(250);
+      }
+      await sleep(700);
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        barHidden: document.querySelector('[data-testid="pdf-ocr-bar"]')?.hidden === true,
+        pages: document.querySelectorAll('.pdf-text__page').length,
+        kinds: [...document.querySelectorAll('.pdf-text__page')].map((s) => s.getAttribute('data-kind')),
+        text: [...document.querySelectorAll('.pdf-text__page')].map((s) => s.innerText ?? '').join('\\n'),
+        toast: document.querySelector('[data-testid="toast"]')?.textContent ?? '',
+      };
+    })()`);
+    check('扫描版 PDF 自动离线 OCR 并转为整页文字阅读',
+      scanResult.content === 'text' && scanResult.barHidden && scanResult.pages === 2
+      && scanResult.kinds.every((k) => k === 'text')
+      && scanResult.text.includes('Chapter One') && scanResult.text.includes('Chapter Two')
+      && scanResult.text.includes('image only PDF') && scanResult.text.includes('cached and reflowed')
+      && scanResult.text.includes('扫描版文字识别测试') && scanResult.text.includes('文字重排与进度识别'),
+      JSON.stringify({
+        content: scanResult.content, barHidden: scanResult.barHidden, pages: scanResult.pages,
+        kinds: scanResult.kinds, text: scanResult.text.replace(/\n+/g, ' / ').slice(0, 220),
+      }));
+    await checkLayout(cdp, sid, 'PDF 扫描版 OCR 文本重排');
+    await capture(cdp, sid, 'pdf-04-ocr-scanned');
+
+    await click(cdp, sid, 'back-to-shelf');
+    await sleep(900);
+    await evaluate(cdp, sid, `(() => {
+      const card = [...document.querySelectorAll('[data-testid="doc-item"]')].find((el) => (el.textContent ?? '').includes('scanned-ocr-sample'));
+      if (card) card.click();
+      return !!card;
+    })()`);
+    await sleep(2300);
+    const scanCached = await evaluate(cdp, sid, `(() => {
+      const text = [...document.querySelectorAll('.pdf-text__page')].map((s) => s.innerText ?? '').join('\\n');
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        barHidden: document.querySelector('[data-testid="pdf-ocr-bar"]')?.hidden === true,
+        text,
+      };
+    })()`);
+    check('扫描版 OCR 结果已持久化缓存，重新打开直接进入文字阅读',
+      scanCached.content === 'text' && scanCached.barHidden
+      && scanCached.text.includes('Chapter One') && scanCached.text.includes('Chapter Two'),
+      JSON.stringify({ content: scanCached.content, barHidden: scanCached.barHidden, text: scanCached.text.slice(0, 120) }));
 
     await evaluate(cdp, sid, `document.querySelector('[data-testid="back-to-shelf"]')?.click(); true`);
     await sleep(900);

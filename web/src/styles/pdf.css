@@ -310,3 +310,272 @@
   will-change: transform;
 }
 
+/* ── 文本重排：OCR 待识别占位 ───────────────────── */
+
+.pdf-text__page {
+  position: relative;
+}
+
+.pdf-text__para,
+.pdf-text__list,
+.pdf-text__row,
+.pdf-text__heading {
+  position: relative;
+}
+
+.pdf-text__pending {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+  padding: var(--sp-4);
+  border: var(--hairline-width) dashed var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-raised);
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui-desc);
+  line-height: var(--lh-tight);
+}
+
+.pdf-text__pending-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+.pdf-text__pending-label {
+  min-width: 0;
+}
+
+/* ── 扫描版 OCR 进度条 ─────────────────────────── */
+
+.pdf-ocr {
+  position: fixed;
+  top: calc(var(--safe-top) + 64px);
+  left: var(--sp-3);
+  right: var(--sp-3);
+  z-index: var(--z-dock);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-sans);
+}
+
+.pdf-ocr__text {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: var(--fs-ui-desc);
+  line-height: var(--lh-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-ocr__progress {
+  flex: 0 0 100%;
+  order: 10;
+  max-width: none;
+}
+
+.pdf-ocr__btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.pdf-ocr__close {
+  width: 30px;
+  height: 30px;
+}
+
+/* ── 自由涂鸦批注 ─────────────────────────────── */
+
+.pdf-reader[data-pen='1'] .pdf-stage {
+  touch-action: none;
+}
+
+.pdf-reader[data-pen='1'] .pdf-text {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pdf-reader[data-pen='1'] .reader-dock {
+  transform: translateY(calc(100% + var(--sp-4) + var(--safe-bottom)));
+  pointer-events: none;
+}
+
+.pdf-reader[data-pen='1'] .pdf-nav__btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pdf-ink-bar {
+  position: fixed;
+  left: var(--sp-3);
+  right: var(--sp-3);
+  bottom: calc(var(--sp-2) + var(--safe-bottom));
+  z-index: var(--z-dock);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-sans);
+}
+
+.pdf-ink-bar__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 32px;
+}
+
+.pdf-ink-bar__label {
+  flex: 0 0 auto;
+  margin-right: var(--sp-1);
+  color: var(--ink-faint);
+  font-size: var(--fs-ui-desc);
+}
+
+.pdf-ink-bar__spacer {
+  flex: 1;
+  min-width: var(--sp-1);
+}
+
+.pdf-ink-bar__group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pdf-ink-color,
+.pdf-ink-size {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pdf-ink-color[aria-pressed='true'],
+.pdf-ink-size[aria-pressed='true'] {
+  background: var(--rule);
+  box-shadow: var(--card-edge);
+}
+
+.pdf-ink-color__dot {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  box-shadow: var(--card-edge);
+}
+
+.pdf-ink-color__dot[data-color='red'] { background: var(--pdf-pen-red); }
+.pdf-ink-color__dot[data-color='blue'] { background: var(--pdf-pen-blue); }
+.pdf-ink-color__dot[data-color='green'] { background: var(--pdf-pen-green); }
+.pdf-ink-color__dot[data-color='orange'] { background: var(--pdf-pen-orange); }
+.pdf-ink-color__dot[data-color='violet'] { background: var(--pdf-pen-violet); }
+.pdf-ink-color__dot[data-color='ink'] { background: var(--pdf-pen-ink); }
+
+.pdf-ink-size__dot {
+  display: block;
+  border-radius: var(--r-pill);
+  background: var(--ink-soft);
+}
+
+.pdf-ink-size__dot[data-size='thin'] { width: 5px; height: 5px; }
+.pdf-ink-size__dot[data-size='medium'] { width: 8px; height: 8px; }
+.pdf-ink-size__dot[data-size='thick'] { width: 12px; height: 12px; }
+
+.pdf-ink-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-sans);
+  font-size: var(--fs-ui-desc);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pdf-ink-action .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.pdf-ink-action--done {
+  padding: 0 var(--sp-3);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pdf-ink-action:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.pdf-ink-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pdf-ink-layer[data-ink-layer='text'] {
+  z-index: 1;
+}
+
+.pdf-ink-path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.pdf-ink-path[data-ink-color='red'] { stroke: var(--pdf-pen-red); }
+.pdf-ink-path[data-ink-color='blue'] { stroke: var(--pdf-pen-blue); }
+.pdf-ink-path[data-ink-color='green'] { stroke: var(--pdf-pen-green); }
+.pdf-ink-path[data-ink-color='orange'] { stroke: var(--pdf-pen-orange); }
+.pdf-ink-path[data-ink-color='violet'] { stroke: var(--pdf-pen-violet); }
+.pdf-ink-path[data-ink-color='ink'] { stroke: var(--pdf-pen-ink); }
+
+.pdf-ink-path[data-ink-size='thin'] { stroke-width: 2px; }
+.pdf-ink-path[data-ink-size='medium'] { stroke-width: 3.5px; }
+.pdf-ink-path[data-ink-size='thick'] { stroke-width: 6px; }
+
+.pdf-ink-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-ink-preview);
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+

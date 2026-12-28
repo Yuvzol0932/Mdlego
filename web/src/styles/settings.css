@@ -191,6 +191,80 @@
   color: var(--danger);
 }
 
+/* ── 一级分类菜单（二级设置页入口） ─────────────── */
+
+.settings-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.settings-menu__item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-3) var(--sp-3);
+  border: var(--hairline-width) solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-menu__icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.settings-menu__icon .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.settings-menu__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.settings-menu__title {
+  font-size: var(--fs-ui-item);
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.settings-menu__desc {
+  font-size: var(--fs-ui-desc);
+  line-height: 1.45;
+  color: var(--ink-faint);
+}
+
+.settings-menu__chevron {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: var(--ink-faint);
+}
+
+.settings-menu__chevron .icon {
+  width: 18px;
+  height: 18px;
+}
+
 /* ── 预览块（沿用 app.css 的 .preview 骨架，这里只补宽度） ── */
 
 .settings-row .preview {

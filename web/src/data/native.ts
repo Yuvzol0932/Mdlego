@@ -26,6 +26,27 @@ export interface NativeFile {
 /** 分块读取大文件时每块大小（base64 后约 1.33 MB，WebView 桥接无压力）。 */
 const IMPORT_CHUNK_BYTES = 1024 * 1024;
 
+/** 原生 OCR 返回的单个文字框（图片像素坐标）。 */
+export interface NativeOcrWord {
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** 原生 OCR 返回的一行文本 + 词级文字框。 */
+export interface NativeOcrLine extends NativeOcrWord {
+  readonly words?: readonly NativeOcrWord[];
+}
+
+/** 原生 OCR 单页识别结果。 */
+export interface NativeOcrResult {
+  readonly width: number;
+  readonly height: number;
+  readonly lines: readonly NativeOcrLine[];
+}
+
 /** 插件接口。 */
 interface MdlegoNativePlugin {
   /** 查看待处理 URI，不清空（导入成功后才由 clearPendingUris 清）。 */
@@ -38,6 +59,8 @@ interface MdlegoNativePlugin {
     Promise<{ base64: string; bytesRead: number }>;
   /** 读取完成（或失败）后释放原生缓存文件。 */
   releaseImportCache(options: { cacheId: string }): Promise<{ ok: boolean }>;
+  /** 离线 OCR：识别一页 JPEG 图片，返回行框与词框。 */
+  recognizeText(options: { base64: string }): Promise<NativeOcrResult>;
   pickFiles(): Promise<{ uris: string[]; cancelled: boolean }>;
   writeDocument(options: { uri: string; base64: string }): Promise<{ ok: boolean }>;
   /**
@@ -69,6 +92,16 @@ const Native = registerPlugin<MdlegoNativePlugin>('MdlegoNative');
 /** 是否运行在真正的 Android 原生环境。 */
 export function isNative(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+/** 原生离线 OCR 是否可用（浏览器返回 false，由浏览器端 Tesseract 兜底）。 */
+export function isNativeOcrAvailable(): boolean {
+  return isNative();
+}
+
+/** 调用原生 ML Kit 中文 OCR 识别一页 JPEG。 */
+export function recognizeTextNative(base64: string): Promise<NativeOcrResult> {
+  return Native.recognizeText({ base64 });
 }
 
 /** base64 → Uint8Array。 */

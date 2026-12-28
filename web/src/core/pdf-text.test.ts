@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   garbleRatio,
   joinLogicalLines,
+  joinOcrLineWords,
   normalizePdfText,
+  splitOcrLineSegments,
   reflowPdfDocument,
   reflowPdfPage,
   type PdfPageTextInput,
@@ -152,6 +154,114 @@ describe('reflowPdfPage — 基础重排', () => {
   });
 });
 
+describe('joinOcrLineWords — OCR 词框重建行文本', () => {
+  it('英文单词按词框间距补回空格，CJK 字间不插空格', () => {
+    const line = joinOcrLineWords([
+      { text: 'Due', x: 10, y: 100, width: 22, height: 10 },
+      { text: 'to', x: 36, y: 100, width: 12, height: 10 },
+      { text: 'poor', x: 52, y: 100, width: 24, height: 10 },
+      { text: 'management,', x: 80, y: 100, width: 60, height: 10 },
+      { text: '管理', x: 148, y: 100, width: 20, height: 10 },
+      { text: '不善', x: 169, y: 100, width: 20, height: 10 },
+    ], 'Due to poor management, 管理不善');
+    expect(line).toBe('Due to poor management, 管理不善');
+  });
+
+  it('无词框时退回行文本并清洗；单词框原样返回', () => {
+    expect(joinOcrLineWords([], 'situation /ˌsɪtʃuˈeɪʃən/')).toBe('situation /ˌsɪtʃuˈeɪʃən/');
+    expect(joinOcrLineWords([{ text: 'situation', x: 0, y: 0, width: 40, height: 10 }], 'ignored'))
+      .toBe('situation');
+  });
+  it('同一行 OCR 词框跨两栏时按大留白拆成两个片段，避免串栏', () => {
+    const segments = splitOcrLineSegments({
+      text: 'situation /ˌsɪtʃuˈeɪʃən/ petrol /ˈpetrəl/',
+      x: 50, y: 60, width: 300, height: 12,
+      words: [
+        { text: 'situation', x: 50, y: 62, width: 40, height: 10 },
+        { text: '/ˌsɪtʃuˈeɪʃən/', x: 93, y: 62, width: 55, height: 10 },
+        { text: 'petrol', x: 268, y: 62, width: 30, height: 10 },
+        { text: '/ˈpetrəl/', x: 301, y: 62, width: 40, height: 10 },
+      ],
+    });
+    expect(segments).toHaveLength(2);
+    expect(segments[0]).toMatchObject({ text: 'situation /ˌsɪtʃuˈeɪʃən/', x: 50, width: 98 });
+    expect(segments[1]).toMatchObject({ text: 'petrol /ˈpetrəl/', x: 268, width: 73 });
+    expect(splitOcrLineSegments({ text: '整行文本', x: 10, y: 20, width: 100, height: 12 }))
+      .toEqual([{ text: '整行文本', x: 10, y: 20, width: 100, height: 12 }]);
+  });
+});
+
+describe('reflowPdfPage — OCR 扫描版词书适配', () => {
+  it('OCR 窄栏间距不会被拼成同一行，双栏按左栏读完再读右栏，栏顶续行不提前输出', () => {
+    // 510pt 宽词书页：两栏间距 18pt（1.5 倍行高），旧阈值会把左右栏合并成一行导致串栏
+    const result = reflowPdfPage({
+      page: 1,
+      width: 510,
+      height: 740,
+      ocr: true,
+      spans: [
+        span('particle /ˈpɑːtɪkəl/', 50, 90, 110, 12),
+        span('n. 颗粒；微粒', 50, 106, 70, 10),
+        span('[例] There are particles of dust everywhere.', 50, 120, 195, 10),
+        span('到处都是尘埃微粒。', 50, 134, 80, 10),
+        span('[搭] dust particle 尘埃微粒', 50, 148, 130, 10),
+        // 右栏第一行是上一段落的续行，位于第一对同行片段之上
+        span('construction. 新建的办公楼非常坚固。', 268, 48, 200, 10),
+        span('solid /ˈsɒlɪd/', 268, 108, 95, 12),
+        span('n. 固体；牢固的', 268, 124, 80, 10),
+        span('[例] The new office building is solid.', 268, 138, 195, 10),
+        span('[搭] solid fuel 固体燃料', 268, 152, 110, 10),
+      ],
+    });
+    const blocks = textPage(result).blocks;
+    const joined = blocks.map((block) => block.text).join('\n');
+    expect(joined.indexOf('particle')).toBeLessThan(joined.indexOf('solid /'));
+    expect(joined.indexOf('dust particle')).toBeLessThan(joined.indexOf('solid /'));
+    expect(joined.indexOf('construction.')).toBeGreaterThan(joined.indexOf('dust particle'));
+    // 右栏整栏输出，栏顶续行不会被当成通栏段落排到左栏之前
+    expect(blocks[0]?.text).toContain('particle');
+    expect(blocks.find((block) => block.text.includes('construction.'))?.kind).toBe('paragraph');
+  });
+
+  it('词书词条：词头识别为三级标题，释义与例句/记忆/搭配标签各自成段', () => {
+    const result = reflowPdfPage({
+      page: 30,
+      width: 510,
+      height: 740,
+      ocr: true,
+      spans: [
+        span('situation /ˌsɪtʃuˈeɪʃən/', 52, 60, 120, 12),
+        span('n. 情况，处境，形势', 52, 76, 90, 10),
+        span('[例] Due to poor management, they finally got into a difficult', 52, 90, 200, 10),
+        span('financial situation. 由于管理不善，他们最终陷入财政困境。', 52, 104, 205, 10),
+        span('【记】situate v. 使坐落于，使位于', 52, 118, 130, 10),
+        span('【搭】in this situation 在这种场合/形势下', 52, 132, 150, 10),
+        span('nature /ˈneɪtʃə/', 268, 92, 100, 12),
+        span('n. 大自然；本性；性质', 268, 108, 95, 10),
+        span('[例] In fact, nature is much better at recycling than we humans are.', 268, 122, 200, 10),
+      ],
+    });
+    const blocks = textPage(result).blocks;
+    expect(blocks[0]).toMatchObject({ kind: 'heading', level: 3, text: 'situation /ˌsɪtʃuˈeɪʃən/' });
+    expect(blocks.some((block) => block.kind === 'heading' && block.text.startsWith('nature'))).toBe(true);
+    expect(blocks.some((block) => block.kind === 'paragraph' && block.text === 'n. 情况，处境，形势')).toBe(true);
+    const example = blocks.find((block) => block.text.startsWith('[例] Due to'));
+    expect(example?.text).toContain('financial situation. 由于管理不善，他们最终陷入财政困境。');
+    expect(blocks.some((block) => block.text.startsWith('【记】situate'))).toBe(true);
+    expect(blocks.some((block) => block.text.startsWith('【搭】in this'))).toBe(true);
+    // 非 OCR 文字层不走词条特化规则（普通段落里的 n. 不会拆成标题/独立段）
+    const plain = reflowPdfPage({
+      page: 1, width: 510, height: 740,
+      spans: [
+        span('situation /ˌsɪtʃuˈeɪʃən/', 52, 60, 120, 12),
+        span('n. 情况，处境，形势', 52, 76, 90, 10),
+        span('【记】situate v. 使坐落于', 52, 90, 130, 10),
+      ],
+    });
+    expect(textPage(plain).blocks.every((block) => block.kind !== 'heading')).toBe(true);
+  });
+});
+
 describe('reflowPdfPage — 分栏与表格阅读顺序', () => {
   it('双栏文章先读完左栏再读右栏', () => {
     const result = reflowPdfPage(page(1, [
@@ -179,6 +289,49 @@ describe('reflowPdfPage — 分栏与表格阅读顺序', () => {
     const joined = blocks.map((block) => block.text).join('\n');
     expect(blocks[0]?.kind).toBe('heading');
     expect(joined.indexOf('Left column body text line number two')).toBeLessThan(joined.indexOf('Right column body text line number one'));
+  });
+
+  it('双栏词条书：短行共享基线网格时不会被误判为表格', () => {
+    const spans = [];
+    const leftTexts = [
+      'terrain', 'n.地形', 'terrain text', 'cliff', 'n.悬崖', 'cliff text',
+      'glacier', 'n.冰川', 'glacier text', 'ice',
+    ];
+    const rightTexts = ['swamp', 'n.沼泽', 'swamp text', 'oasis', 'n.绿洲', 'oasis text', 'plain', 'n.平原'];
+    for (let i = 0; i < leftTexts.length; i += 1) {
+      spans.push(span(`left ${leftTexts[i] ?? ''}`, 40, 100 + i * 15, 150));
+    }
+    for (let i = 0; i < rightTexts.length; i += 1) {
+      // 前 8 行左右基线对齐（对齐率 80%），仍属于双栏词条而非表格
+      const y = i < 8 ? 100 + i * 15 : 250;
+      spans.push(span(`right ${rightTexts[i] ?? ''}`, 320, y, 150));
+    }
+    const result = reflowPdfPage(page(1, spans, 600, 500));
+    const blocks = textPage(result).blocks;
+    expect(blocks.some((block) => block.kind === 'row')).toBe(false);
+    const joined = blocks.map((block) => block.text).join('\n');
+    expect(joined).not.toContain(' | ');
+    expect(joined.indexOf('ice')).toBeLessThan(joined.indexOf('swamp'));
+  });
+
+  it('双栏正文中夹有底部复习词表行时仍先读完左栏再读右栏', () => {
+    const spans = [
+      span('left first entry', 40, 100, 180),
+      span('right first entry', 300, 100, 180),
+      span('left continuation line', 40, 116, 180),
+      span('right continuation line', 300, 116, 180),
+      span('left last entry', 40, 150, 120),
+      span('footer A', 40, 210, 40, 6),
+      span('footer B', 160, 210, 40, 6),
+      span('footer C', 240, 210, 40, 6),
+      span('footer D', 340, 210, 40, 6),
+      span('footer E', 420, 210, 40, 6),
+    ];
+    const result = reflowPdfPage(page(1, spans, 600, 320));
+    const blocks = textPage(result).blocks;
+    const joined = blocks.map((block) => block.text).join('\n');
+    expect(joined).not.toContain(' | ');
+    expect(joined.indexOf('left last entry')).toBeLessThan(joined.indexOf('right first entry'));
   });
 
   it('表格按行合并单元格并用 | 分隔', () => {

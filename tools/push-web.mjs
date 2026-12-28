@@ -8,11 +8,13 @@
  *   这里只做一件事：把 www/ 原样镜像到 assets/public/。
  */
 import { cpSync, rmSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SRC = join(ROOT, 'www');
 const DEST = join(ROOT, 'android', 'app', 'src', 'main', 'assets', 'public');
+/** Android 端使用内置 ML Kit 离线识别，不需要把 Web 端 Tesseract 的 WASM 与语言包打进 APK。 */
+const SKIP_TOP_LEVEL = new Set(['ocr']);
 
 if (!existsSync(SRC)) {
   console.error('✗ 未找到 www/，请先运行 npm run build');
@@ -21,7 +23,14 @@ if (!existsSync(SRC)) {
 
 rmSync(DEST, { recursive: true, force: true });
 mkdirSync(DEST, { recursive: true });
-cpSync(SRC, DEST, { recursive: true });
+cpSync(SRC, DEST, {
+  recursive: true,
+  filter: (src) => {
+    if (src === SRC) return true;
+    const top = relative(SRC, src).split(sep)[0];
+    return top === undefined || !SKIP_TOP_LEVEL.has(top);
+  },
+});
 
 /** 递归统计文件数与总字节。 */
 function stat(dir) {

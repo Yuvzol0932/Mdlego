@@ -26,6 +26,15 @@ export interface PdfRender {
   cancel(): void;
 }
 
+/** OCR 用的页面图片：JPEG base64 + 图片尺寸 + PDF 页面点尺寸。 */
+export interface PdfOcrImage {
+  readonly base64: string;
+  readonly width: number;
+  readonly height: number;
+  readonly pageWidth: number;
+  readonly pageHeight: number;
+}
+
 /** 已打开的 PDF 文档句柄。 */
 export interface PdfDocumentHandle {
   readonly pageCount: number;
@@ -34,6 +43,8 @@ export interface PdfDocumentHandle {
   renderPage(page: number, canvas: HTMLCanvasElement, scale: number, rotation?: number): PdfRender;
   /** 提取第 page 页（1-based）的定位文本片段（用于重排阅读模式）。 */
   pageText(page: number): Promise<PdfPageTextInput>;
+  /** 以 OCR 友好的分辨率把第 page 页渲染成 JPEG（扫描版 PDF 转文字用）。 */
+  renderPageOcrImage(page: number): Promise<PdfOcrImage>;
   destroy(): void;
 }
 
@@ -208,6 +219,44 @@ export async function openPdfDocument(docId: string): Promise<PdfDocumentHandle>
       textCache.set(index, task);
       void task.catch(() => textCache.delete(index));
       return task;
+    },
+
+    async renderPageOcrImage(page: number): Promise<PdfOcrImage> {
+      if (destroyed) throw new Error('PDF 已关闭');
+      const proxy = await getPage(page);
+      if (destroyed) throw new Error('PDF 已关闭');
+      const baseViewport = proxy.getViewport({ scale: 1, rotation: 0 });
+      // 目标长边约 1600px：对 500×740pt 的词书扫描页约 2.15 倍，正文与音标足够清晰，
+      // 同时把单页 base64 控制在几百 KB，避免 300 多页 OCR 时桥接内存峰值过高。
+      const longSide = Math.max(baseViewport.width, baseViewport.height, 1);
+      const scale = Math.min(2.4, Math.max(1.3, 1600 / longSide));
+      const viewport = proxy.getViewport({ scale, rotation: 0 });
+      const width = Math.max(1, Math.floor(viewport.width));
+      const height = Math.max(1, Math.floor(viewport.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (ctx === null) throw new Error('无法创建 OCR 画布');
+      ctx.fillStyle = 'white';
+      ctx.fillRect(0, 0, width, height);
+      await proxy.render({ canvasContext: ctx, canvas, viewport }).promise;
+      if (destroyed) {
+        canvas.width = 0;
+        canvas.height = 0;
+        throw new Error('PDF 已关闭');
+      }
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      canvas.width = 0;
+      canvas.height = 0;
+      const comma = dataUrl.indexOf(',');
+      return {
+        base64: comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl,
+        width,
+        height,
+        pageWidth: baseViewport.width,
+        pageHeight: baseViewport.height,
+      };
     },
 
     renderPage(page: number, canvas: HTMLCanvasElement, scale: number, rotation = 0): PdfRender {

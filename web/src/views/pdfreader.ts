@@ -28,7 +28,22 @@ import {
 } from '../core/pdf';
 import { openPdfDocument, type PdfDocumentHandle, type PdfPageInfo, type PdfRender } from '../data/pdf';
 import { extractPdfReflow } from '../data/pdftext';
-import type { PdfReflowDocument, PdfTextBlock } from '../core/pdf-text';
+import { loadPdfInk, savePdfInkPage } from '../data/pdfink';
+import type { PdfReflowDocument, PdfReflowPage, PdfTextBlock } from '../core/pdf-text';
+import {
+  inkStrokePathD,
+  normalizeInkPoint,
+  PDF_INK_COLORS,
+  PDF_INK_COLOR_LABELS,
+  PDF_INK_SIZES,
+  PDF_INK_WIDTH_PX,
+  simplifyInkStroke,
+  type PdfInkColor,
+  type PdfInkMode,
+  type PdfInkPoint,
+  type PdfInkSize,
+  type PdfInkStroke,
+} from '../core/pdf-ink';
 import { el, icon, type PageView, type ViewDeps } from './app';
 import type { MenuItem, MenuSpec } from './menu';
 
@@ -43,6 +58,19 @@ const SWIPE_THRESHOLD = 60;
 const RENDER_BUFFER_RATIO = 0.5;
 /** 文本重排模式的字号缩放上限（相对 100%）。 */
 const TEXT_ZOOM_MAX = 2.5;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+interface ActiveInkStroke {
+  readonly pointerId: number;
+  readonly mode: PdfInkMode;
+  readonly page: number;
+  readonly block: number;
+  readonly anchor: HTMLElement;
+  readonly rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+  readonly points: PdfInkPoint[];
+  readonly color: PdfInkColor;
+  readonly size: PdfInkSize;
+}
 
 /** 当前挂载的 PDF 阅读页进度读取器；main.ts 在保存进度时调用。 */
 let activePdfProgress: { readonly docId: string; readonly get: () => ReadProgress | null } | null = null;
@@ -54,6 +82,11 @@ export function getActivePdfProgress(docId: string): ReadProgress | null {
 }
 
 export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
+  // 涂鸦笔当前工具状态（颜色/粗细在本次会话内保留，不写设置页）
+  let penActive = false;
+  let inkColor: PdfInkColor = 'red';
+  let inkSize: PdfInkSize = 'medium';
+
   // ── 顶栏 ──
   const title = el('h1', { class: 'appbar__title reader-title', 'data-testid': 'app-title', text: '墨读' });
   const backBtn = el('button', {
@@ -153,11 +186,21 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   }, icon('sun'));
   themeBtn.addEventListener('click', () => toggleTheme());
 
+  const penBtn = el('button', {
+    class: 'reader-dock__btn',
+    type: 'button',
+    'data-testid': 'pdf-pen-toggle',
+    'aria-label': '涂鸦批注',
+    title: '涂鸦批注',
+    'aria-pressed': 'false',
+  }, icon('pen'));
+  penBtn.addEventListener('click', () => setPenActive(!penActive));
+
   const dock = el(
     'nav',
     { class: 'reader-dock glass', 'data-testid': 'reader-bar', 'aria-label': 'PDF 工具' },
     el('div', { class: 'reader-dock__meta' }, pageText, percentBar),
-    el('div', { class: 'reader-dock__actions' }, modeBtn, zoomOutBtn, zoomLabel, zoomInBtn, themeBtn),
+    el('div', { class: 'reader-dock__actions' }, modeBtn, penBtn, zoomOutBtn, zoomLabel, zoomInBtn, themeBtn),
   );
 
   // 单页模式的上一页 / 下一页浮钮（仅单页模式显示）
@@ -181,6 +224,145 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   }, icon('chevron'));
   nextBtn.addEventListener('click', () => turnSinglePage(1));
 
+  // ── 涂鸦笔工具条 ──
+  const inkColorsRow = el('div', { class: 'pdf-ink-bar__group', role: 'group', 'aria-label': '画笔颜色' });
+  const inkColorButtons = new Map<PdfInkColor, HTMLButtonElement>();
+  for (const color of PDF_INK_COLORS) {
+    const btn = el('button', {
+      class: 'pdf-ink-color',
+      type: 'button',
+      'data-testid': `pdf-pen-color-${color}`,
+      'data-color': color,
+      'aria-label': PDF_INK_COLOR_LABELS[color],
+      'aria-pressed': color === inkColor ? 'true' : 'false',
+    }, el('span', { class: 'pdf-ink-color__dot', 'data-color': color }));
+    btn.addEventListener('click', () => {
+      inkColor = color;
+      syncInkUi();
+    });
+    inkColorButtons.set(color, btn);
+    inkColorsRow.append(btn);
+  }
+  const inkSizeLabels: Record<PdfInkSize, string> = { thin: '细', medium: '中', thick: '粗' };
+  const inkSizeButtons = new Map<PdfInkSize, HTMLButtonElement>();
+  const inkSizesRow = el('div', { class: 'pdf-ink-bar__group', role: 'group', 'aria-label': '笔触粗细' });
+  for (const size of PDF_INK_SIZES) {
+    const btn = el('button', {
+      class: 'pdf-ink-size',
+      type: 'button',
+      'data-testid': `pdf-pen-size-${size}`,
+      'data-size': size,
+      'aria-label': `笔触${inkSizeLabels[size]}`,
+      'aria-pressed': size === inkSize ? 'true' : 'false',
+    }, el('span', { class: 'pdf-ink-size__dot', 'data-size': size }));
+    btn.addEventListener('click', () => {
+      inkSize = size;
+      syncInkUi();
+    });
+    inkSizeButtons.set(size, btn);
+    inkSizesRow.append(btn);
+  }
+  const inkUndoBtn = el('button', {
+    class: 'pdf-ink-action',
+    type: 'button',
+    'data-testid': 'pdf-pen-undo',
+    'aria-label': '撤销上一笔',
+    title: '撤销上一笔',
+  }, icon('undo'));
+  inkUndoBtn.addEventListener('click', () => undoInk());
+  const inkClearBtn = el('button', {
+    class: 'pdf-ink-action',
+    type: 'button',
+    'data-testid': 'pdf-pen-clear',
+    'aria-label': '清空本页涂鸦',
+    title: '清空本页涂鸦',
+  }, icon('trash'));
+  inkClearBtn.addEventListener('click', () => clearInkPage());
+  const inkDoneBtn = el('button', {
+    class: 'pdf-ink-action pdf-ink-action--done',
+    type: 'button',
+    'data-testid': 'pdf-pen-done',
+    text: '完成',
+  });
+  inkDoneBtn.addEventListener('click', () => setPenActive(false));
+  const inkBar = el(
+    'div',
+    { class: 'pdf-ink-bar', 'data-testid': 'pdf-ink-bar', hidden: '' },
+    el(
+      'div',
+      { class: 'pdf-ink-bar__row' },
+      el('span', { class: 'pdf-ink-bar__label', text: '颜色' }),
+      inkColorsRow,
+      el('span', { class: 'pdf-ink-bar__spacer', 'aria-hidden': 'true' }),
+      inkSizesRow,
+    ),
+    el(
+      'div',
+      { class: 'pdf-ink-bar__row' },
+      el('span', { class: 'pdf-ink-bar__label', text: '批注' }),
+      inkUndoBtn,
+      inkClearBtn,
+      el('span', { class: 'pdf-ink-bar__spacer', 'aria-hidden': 'true' }),
+      inkDoneBtn,
+    ),
+  );
+
+  // ── 扫描版 OCR 进度条 ──
+  const ocrStatusText = el('span', { class: 'pdf-ocr__text', 'data-testid': 'pdf-ocr-status', text: '' });
+  const ocrFill = el('i');
+  const ocrProgress = el('span', { class: 'progress pdf-ocr__progress' }, ocrFill);
+  const ocrReadBtn = el('button', {
+    class: 'ui-btn ui-press pdf-ocr__btn',
+    type: 'button',
+    'data-testid': 'pdf-ocr-read',
+    text: '转为文字',
+    hidden: '',
+  });
+  ocrReadBtn.addEventListener('click', () => {
+    if (reflow !== null && contentMode !== 'text') switchContentMode('text', true);
+    refreshOcrBar();
+  });
+  const ocrStopBtn = el('button', {
+    class: 'ui-btn ui-btn--ghost ui-press pdf-ocr__btn',
+    type: 'button',
+    'data-testid': 'pdf-ocr-stop',
+    text: '停止',
+  });
+  ocrStopBtn.addEventListener('click', () => {
+    ocrStopRequested = true;
+    ocrStatusText.textContent = '正在停止文字识别…';
+  });
+  const ocrResumeBtn = el('button', {
+    class: 'ui-btn ui-press pdf-ocr__btn',
+    type: 'button',
+    'data-testid': 'pdf-ocr-resume',
+    text: '继续识别',
+    hidden: '',
+  });
+  ocrResumeBtn.addEventListener('click', () => resumeOcr());
+  const ocrCloseBtn = el('button', {
+    class: 'icon-btn pdf-ocr__close',
+    type: 'button',
+    'data-testid': 'pdf-ocr-close',
+    'aria-label': '收起识别提示',
+    title: '收起',
+  }, icon('close'));
+  ocrCloseBtn.addEventListener('click', () => {
+    if (ocrActive) ocrStopRequested = true;
+    ocrDismissed = true;
+    ocrBar.hidden = true;
+  });
+  const ocrBar = el(
+    'div',
+    { class: 'pdf-ocr', 'data-testid': 'pdf-ocr-bar', hidden: '' },
+    ocrStatusText,
+    ocrProgress,
+    ocrReadBtn,
+    ocrStopBtn,
+    ocrResumeBtn,
+    ocrCloseBtn,
+  );
+
   const pageRoot = el(
     'div',
     {
@@ -190,10 +372,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       'data-immersive': '0',
       'data-layout': 'scroll',
       'data-content': 'page',
+      'data-pen': '0',
     },
     header,
     main,
     dock,
+    inkBar,
+    ocrBar,
     prevBtn,
     nextBtn,
   );
@@ -246,6 +431,24 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   /** 程序化滚动（缩放锚点、翻页回顶）后的目标位置；对应的 scroll 事件不应触发底栏自动收起。 */
   let programmaticScrollTarget: number | null = null;
 
+  // ── 扫描版 PDF OCR 状态 ──
+  let ocrRunId = 0;
+  let ocrActive = false;
+  let ocrStopRequested = false;
+  let ocrDismissed = false;
+  let ocrAutoSwitched = false;
+  let ocrMode: 'hidden' | 'running' | 'paused' = 'hidden';
+  let ocrDone = 0;
+  let ocrTotal = 0;
+  let activeExtraction: { docId: string; engine: PdfDocumentHandle; token: number; extractToken: number } | null = null;
+
+  // ── 涂鸦批注状态 ──
+  let pageInkLayers: Array<SVGSVGElement | null> = [];
+  const docInk = new Map<number, PdfInkStroke[]>();
+  let inkLoadToken = 0;
+  let previewCanvas: HTMLCanvasElement | null = null;
+  let activeStroke: ActiveInkStroke | null = null;
+
   // ── 可用区域与缩放换算 ──
   function availableBox(): { readonly width: number; readonly height: number } {
     const style = getComputedStyle(stage);
@@ -283,6 +486,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     renderGens = [];
     offsets = [];
     heights = [];
+    pageInkLayers = [];
     for (let i = 0; i < count; i += 1) {
       const canvas = el('canvas', { class: 'pdf-canvas' });
       const slot = el('div', {
@@ -456,6 +660,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       pageText.textContent = text;
     }
     percentFill.style.width = `${progress.percent}%`;
+    syncInkUi();
   }
 
   // ── 渲染 ──
@@ -528,9 +733,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         if (previous !== undefined && previous !== target) {
           previous.width = 0;
           previous.height = 0;
+          previous.remove();
         }
         canvases[i] = target;
-        slot.replaceChildren(target);
+        // 只替换纸张画布，保留同槽位里的涂鸦墨迹层（并保持在最上层）
+        if (target.parentElement !== slot) slot.prepend(target);
+        const inkLayer = pageInkLayers[i];
+        if (inkLayer !== undefined && inkLayer !== null) slot.append(inkLayer);
         slot.setAttribute('data-rendered', '1');
         measureOffsets();
       } catch {
@@ -563,23 +772,71 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   // ── 文本重排 DOM 与回退页渲染 ──
   function appendTextBlocks(section: HTMLElement, blocks: readonly PdfTextBlock[]): void {
     for (const block of blocks) {
+      let node: HTMLElement;
       if (block.kind === 'heading') {
         const level = block.level ?? 3;
         if (level === 1) {
-          section.append(el('h2', { class: 'pdf-text__heading', 'data-level': '1', text: block.text }));
+          node = el('h2', { class: 'pdf-text__heading', 'data-level': '1', 'data-text-block': '1', text: block.text });
         } else if (level === 2) {
-          section.append(el('h3', { class: 'pdf-text__heading', 'data-level': '2', text: block.text }));
+          node = el('h3', { class: 'pdf-text__heading', 'data-level': '2', 'data-text-block': '1', text: block.text });
         } else {
-          section.append(el('h4', { class: 'pdf-text__heading', 'data-level': '3', text: block.text }));
+          node = el('h4', { class: 'pdf-text__heading', 'data-level': '3', 'data-text-block': '1', text: block.text });
         }
       } else if (block.kind === 'list') {
-        section.append(el('p', { class: 'pdf-text__list', text: block.text }));
+        node = el('p', { class: 'pdf-text__list', 'data-text-block': '1', text: block.text });
       } else if (block.kind === 'row') {
-        section.append(el('p', { class: 'pdf-text__row', text: block.text }));
+        node = el('p', { class: 'pdf-text__row', 'data-text-block': '1', text: block.text });
       } else {
-        section.append(el('p', { class: 'pdf-text__para', text: block.text }));
+        node = el('p', { class: 'pdf-text__para', 'data-text-block': '1', text: block.text });
       }
+      section.append(node);
     }
+  }
+
+  /** 用单页重排结果填充（或原地替换）文本页 section；OCR 增量到达时复用同一 section。 */
+  function fillTextSection(section: HTMLElement, page: PdfReflowPage): void {
+    const pageNo = page.page;
+    if (textFallbackCanvases.has(pageNo)) {
+      releaseTextFallback(pageNo);
+      textFallbackCanvases.delete(pageNo);
+      textFallbackPending.delete(pageNo);
+      textFallbackTasks.delete(pageNo);
+    }
+    section.removeAttribute('data-rendered');
+    section.setAttribute('data-kind', page.kind);
+    if (page.kind === 'text') {
+      section.replaceChildren();
+      appendTextBlocks(section, page.blocks);
+      return;
+    }
+    if (page.kind === 'pending') {
+      section.replaceChildren(
+        el(
+          'div',
+          { class: 'pdf-text__pending', 'data-testid': `pdf-text-pending-${pageNo}` },
+          el('span', { class: 'pdf-text__pending-dot', 'aria-hidden': 'true' }),
+          el('span', { class: 'pdf-text__pending-label', text: `第 ${pageNo} 页 · 正在识别文字…` }),
+        ),
+      );
+      return;
+    }
+    const canvas = el('canvas', { class: 'pdf-canvas' });
+    const reason = page.reason === 'garbled'
+      ? '文字层编码异常，已按原版显示'
+      : page.reason === 'diagram'
+        ? '复杂图示，已按原版显示'
+        : page.reason === 'empty'
+          ? '无文字层，已按原版显示'
+          : '扫描页，已按原版显示';
+    section.replaceChildren(
+      el(
+        'figure',
+        { class: 'pdf-text__fallback', 'data-testid': `pdf-text-fallback-${pageNo}` },
+        canvas,
+        el('figcaption', { class: 'pdf-text__fallback-cap', text: `第 ${pageNo} 页 · ${reason}` }),
+      ),
+    );
+    textFallbackCanvases.set(pageNo, canvas);
   }
 
   function buildTextDom(doc: PdfReflowDocument): void {
@@ -596,32 +853,54 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         'data-page': String(page.page),
         'data-testid': `pdf-text-page-${page.page}`,
       });
-      if (page.kind === 'text') {
-        appendTextBlocks(section, page.blocks);
-      } else {
-        const canvas = el('canvas', { class: 'pdf-canvas' });
-        const reason = page.reason === 'garbled'
-          ? '文字层编码异常，已按原版显示'
-          : page.reason === 'diagram'
-            ? '复杂图示，已按原版显示'
-            : page.reason === 'empty'
-              ? '无文字层，已按原版显示'
-              : '扫描页，已按原版显示';
-        section.append(
-          el(
-            'figure',
-            { class: 'pdf-text__fallback', 'data-testid': `pdf-text-fallback-${page.page}` },
-            canvas,
-            el('figcaption', { class: 'pdf-text__fallback-cap', text: `第 ${page.page} 页 · ${reason}` }),
-          ),
-        );
-        textFallbackCanvases.set(page.page, canvas);
-      }
+      fillTextSection(section, page);
       textSections.push(section);
       body.append(section);
     }
     textBody = body;
     textRoot.replaceChildren(body);
+    repaintAllTextInk();
+  }
+
+  /** OCR 单页结果到达时原地更新对应 section，不重建整篇文本 DOM。 */
+  function updateTextDomPage(pageResult: PdfReflowPage): void {
+    if (textBody === null) return;
+    const pageNo = pageResult.page;
+    const section = textSections[pageNo - 1];
+    if (section === undefined) return;
+    const anchor = contentMode === 'text' ? progressNow() : null;
+    const anchorPage = anchor !== null ? (parsePdfPageBid(anchor.bid) ?? pageNo) : pageNo;
+    fillTextSection(section, pageResult);
+    repaintInkPage(pageNo);
+    if (contentMode !== 'text') return;
+    if (layout === 'single') {
+      layoutNow(false);
+      if (anchor !== null) scrollToAnchor(anchor);
+      renderVisible();
+      paintProgress();
+      return;
+    }
+    ensureFallbackPlaceholders();
+    measureOffsets();
+    if (pageNo <= anchorPage) {
+      if (anchor !== null) scrollToAnchor(anchor);
+      renderVisible();
+      paintProgress();
+    } else {
+      paintProgress();
+    }
+  }
+
+  /** OCR 全部完成后用整篇结果替换（页眉页脚清理后的最终版），保持当前阅读位置。 */
+  function rebuildTextDom(doc: PdfReflowDocument): void {
+    const anchor = contentMode === 'text' ? progressNow() : null;
+    buildTextDom(doc);
+    if (contentMode === 'text') {
+      layoutNow(false);
+      if (anchor !== null) scrollToAnchor(anchor);
+      renderVisible();
+      paintProgress();
+    }
   }
 
   function textContentWidth(): number {
@@ -774,6 +1053,499 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     releaseOthers(visible);
   }
 
+  // ── 涂鸦批注渲染与持久化 ──
+  function inkModeCurrent(): PdfInkMode {
+    return contentMode === 'text' ? 'text' : 'page';
+  }
+
+  function inkTargetPage(): number {
+    if (pageCount <= 0) return 1;
+    const progress = progressNow();
+    const page = parsePdfPageBid(progress?.bid ?? '') ?? currentSingle ?? 1;
+    return Math.max(1, Math.min(pageCount, page));
+  }
+
+  function hasInkForPage(page: number): boolean {
+    const mode = inkModeCurrent();
+    return (docInk.get(page) ?? []).some((stroke) => stroke.mode === mode);
+  }
+
+  function syncInkUi(): void {
+    for (const [color, btn] of inkColorButtons) btn.setAttribute('aria-pressed', color === inkColor ? 'true' : 'false');
+    for (const [size, btn] of inkSizeButtons) btn.setAttribute('aria-pressed', size === inkSize ? 'true' : 'false');
+    const has = hasInkForPage(inkTargetPage());
+    inkUndoBtn.disabled = !has;
+    inkClearBtn.disabled = !has;
+  }
+
+  function createInkLayer(layer: 'page' | 'text', testId: string): SVGSVGElement {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'pdf-ink-layer');
+    svg.setAttribute('data-ink-layer', layer);
+    svg.setAttribute('data-testid', testId);
+    svg.setAttribute('viewBox', '0 0 1 1');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    return svg;
+  }
+
+  function appendInkPaths(layer: SVGSVGElement, strokes: readonly PdfInkStroke[]): void {
+    for (const stroke of strokes) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('class', 'pdf-ink-path');
+      path.setAttribute('d', inkStrokePathD(stroke.points));
+      path.setAttribute('data-ink-color', stroke.color);
+      path.setAttribute('data-ink-size', stroke.size);
+      path.setAttribute('data-ink-id', stroke.id);
+      layer.append(path);
+    }
+  }
+
+  function paintPageInk(page: number): void {
+    const index = page - 1;
+    const slot = slots[index];
+    if (slot === undefined) return;
+    const strokes = (docInk.get(page) ?? []).filter((stroke) => stroke.mode === 'page');
+    let layer = pageInkLayers[index] ?? null;
+    if (strokes.length > 0 && layer === null) {
+      layer = createInkLayer('page', `pdf-ink-page-${page}`);
+      slot.append(layer);
+      pageInkLayers[index] = layer;
+    }
+    if (layer === null) return;
+    if (layer.parentElement !== slot) slot.append(layer);
+    layer.replaceChildren();
+    if (strokes.length > 0) appendInkPaths(layer, strokes);
+  }
+
+  function paintTextInk(page: number): void {
+    const section = textSections[page - 1];
+    if (section === undefined) return;
+    for (const old of Array.from(section.querySelectorAll<SVGSVGElement>('[data-ink-layer="text"]'))) old.remove();
+    const strokes = (docInk.get(page) ?? []).filter((stroke) => stroke.mode === 'text');
+    if (strokes.length === 0) return;
+    const blocks: HTMLElement[] = [];
+    if (section.getAttribute('data-kind') === 'text') {
+      for (const child of Array.from(section.children)) {
+        if (child instanceof HTMLElement && child.hasAttribute('data-text-block')) blocks.push(child);
+      }
+    }
+    const grouped = new Map<number, PdfInkStroke[]>();
+    for (const stroke of strokes) {
+      const target = stroke.block >= 0 && stroke.block < blocks.length ? stroke.block : -1;
+      const list = grouped.get(target) ?? [];
+      list.push(stroke);
+      grouped.set(target, list);
+    }
+    for (const [target, list] of grouped) {
+      const layer = createInkLayer('text', `pdf-ink-text-${page}-${target}`);
+      appendInkPaths(layer, list);
+      const anchor = target >= 0 ? blocks[target] : section;
+      if (anchor !== undefined) anchor.append(layer);
+    }
+  }
+
+  function repaintInkPage(page: number): void {
+    if (contentMode === 'text') paintTextInk(page);
+    else paintPageInk(page);
+  }
+
+  function repaintAllPageInk(): void {
+    for (let page = 1; page <= slots.length; page += 1) paintPageInk(page);
+  }
+
+  function repaintAllTextInk(): void {
+    for (let page = 1; page <= textSections.length; page += 1) paintTextInk(page);
+  }
+
+  function repaintAllInk(): void {
+    repaintAllPageInk();
+    repaintAllTextInk();
+  }
+
+  function loadInkForDoc(docId: string): void {
+    const token = (inkLoadToken += 1);
+    docInk.clear();
+    void loadPdfInk(docId)
+      .then((map) => {
+        if (destroyed || token !== inkLoadToken || loadedDocId !== docId) return;
+        docInk.clear();
+        for (const [page, strokes] of map) docInk.set(page, strokes);
+        repaintAllInk();
+        syncInkUi();
+      })
+      .catch(() => {
+        if (destroyed || token !== inkLoadToken || loadedDocId !== docId) return;
+        syncInkUi();
+      });
+  }
+
+  function undoInk(): void {
+    const docId = loadedDocId;
+    if (docId === null) return;
+    const page = inkTargetPage();
+    const mode = inkModeCurrent();
+    const strokes = docInk.get(page) ?? [];
+    let removeIndex = -1;
+    for (let i = strokes.length - 1; i >= 0; i -= 1) {
+      if (strokes[i]?.mode === mode) {
+        removeIndex = i;
+        break;
+      }
+    }
+    if (removeIndex < 0) return;
+    const next = strokes.filter((_, index) => index !== removeIndex);
+    if (next.length > 0) docInk.set(page, next);
+    else docInk.delete(page);
+    void savePdfInkPage(docId, page, next).catch(() => deps.toast('批注保存失败，请重试'));
+    repaintInkPage(page);
+    syncInkUi();
+    deps.toast('已撤销上一笔');
+  }
+
+  function clearInkPage(): void {
+    const docId = loadedDocId;
+    if (docId === null) return;
+    const page = inkTargetPage();
+    const mode = inkModeCurrent();
+    const strokes = docInk.get(page) ?? [];
+    const next = strokes.filter((stroke) => stroke.mode !== mode);
+    if (next.length === strokes.length) return;
+    if (next.length > 0) docInk.set(page, next);
+    else docInk.delete(page);
+    void savePdfInkPage(docId, page, next).catch(() => deps.toast('批注保存失败，请重试'));
+    repaintInkPage(page);
+    syncInkUi();
+    deps.toast('已清空本页涂鸦');
+  }
+
+  function ensureInkPreviewCanvas(): HTMLCanvasElement {
+    if (previewCanvas !== null) return previewCanvas;
+    const canvas = document.createElement('canvas');
+    canvas.className = 'pdf-ink-preview';
+    canvas.setAttribute('data-testid', 'pdf-ink-preview');
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.hidden = true;
+    pageRoot.append(canvas);
+    previewCanvas = canvas;
+    return canvas;
+  }
+
+  function clearInkPreview(): void {
+    const canvas = previewCanvas;
+    if (canvas === null) return;
+    canvas.hidden = true;
+    const ctx = canvas.getContext('2d');
+    if (ctx !== null) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function redrawInkPreview(): void {
+    const stroke = activeStroke;
+    if (stroke === null) return;
+    const canvas = ensureInkPreviewCanvas();
+    const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+    const width = Math.max(1, Math.round(window.innerWidth * dpr));
+    const height = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    canvas.hidden = false;
+    const ctx = canvas.getContext('2d');
+    if (ctx === null) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    const color = getComputedStyle(pageRoot).getPropertyValue(`--pdf-pen-${stroke.color}`).trim();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = PDF_INK_WIDTH_PX[stroke.size];
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const rect = stroke.rect;
+    const toClient = (point: PdfInkPoint): { readonly x: number; readonly y: number } => ({
+      x: rect.left + point.x * rect.width,
+      y: rect.top + point.y * rect.height,
+    });
+    const first = stroke.points[0];
+    if (first === undefined) return;
+    if (stroke.points.length === 1) {
+      const at = toClient(first);
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, Math.max(1, ctx.lineWidth / 2), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    ctx.beginPath();
+    stroke.points.forEach((point, index) => {
+      const at = toClient(point);
+      if (index === 0) ctx.moveTo(at.x, at.y);
+      else ctx.lineTo(at.x, at.y);
+    });
+    ctx.stroke();
+  }
+
+  interface InkHit {
+    readonly page: number;
+    readonly anchor: HTMLElement;
+    readonly block: number;
+    readonly rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+  }
+
+  function inkHitAt(clientX: number, clientY: number): InkHit | null {
+    if (contentMode === 'text') {
+      for (let i = 0; i < textSections.length; i += 1) {
+        const section = textSections[i];
+        if (section === undefined || section.hidden) continue;
+        const sr = section.getBoundingClientRect();
+        if (sr.width <= 0 || sr.height <= 0) continue;
+        if (clientX < sr.left - 2 || clientX > sr.right + 2 || clientY < sr.top - 2 || clientY > sr.bottom + 2) continue;
+        if (section.getAttribute('data-kind') === 'pending') return null;
+        if (section.getAttribute('data-kind') === 'text') {
+          const blocks: HTMLElement[] = [];
+          for (const child of Array.from(section.children)) {
+            if (child instanceof HTMLElement && child.hasAttribute('data-text-block')) blocks.push(child);
+          }
+          for (let b = 0; b < blocks.length; b += 1) {
+            const block = blocks[b];
+            if (block === undefined) continue;
+            const br = block.getBoundingClientRect();
+            if (clientX >= br.left && clientX <= br.right && clientY >= br.top && clientY <= br.bottom) {
+              return { page: i + 1, anchor: block, block: b, rect: { left: br.left, top: br.top, width: br.width, height: br.height } };
+            }
+          }
+        }
+        return { page: i + 1, anchor: section, block: -1, rect: { left: sr.left, top: sr.top, width: sr.width, height: sr.height } };
+      }
+      return null;
+    }
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i];
+      if (slot === undefined || slot.hidden) continue;
+      const rect = slot.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      if (clientX < rect.left - 4 || clientX > rect.right + 4 || clientY < rect.top - 4 || clientY > rect.bottom + 4) continue;
+      return { page: i + 1, anchor: slot, block: -1, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } };
+    }
+    return null;
+  }
+
+  function beginInkStroke(event: PointerEvent): boolean {
+    const hit = inkHitAt(event.clientX, event.clientY);
+    if (hit === null) return false;
+    const rect = hit.rect;
+    const first = normalizeInkPoint(event.clientX, event.clientY, rect);
+    activeStroke = {
+      pointerId: event.pointerId,
+      mode: contentMode === 'text' ? 'text' : 'page',
+      page: hit.page,
+      block: hit.block,
+      anchor: hit.anchor,
+      rect,
+      points: first === null ? [] : [first],
+      color: inkColor,
+      size: inkSize,
+    };
+    redrawInkPreview();
+    return true;
+  }
+
+  function appendInkPoint(event: PointerEvent): void {
+    const stroke = activeStroke;
+    if (stroke === null || stroke.pointerId !== event.pointerId) return;
+    const point = normalizeInkPoint(event.clientX, event.clientY, stroke.rect);
+    if (point === null) return;
+    const last = stroke.points[stroke.points.length - 1];
+    if (last !== undefined && Math.hypot(point.x - last.x, point.y - last.y) < 0.0012) return;
+    stroke.points.push(point);
+    redrawInkPreview();
+  }
+
+  function discardInkStroke(): void {
+    activeStroke = null;
+    clearInkPreview();
+  }
+
+  function finishInkStroke(commit: boolean): void {
+    const stroke = activeStroke;
+    activeStroke = null;
+    clearInkPreview();
+    if (stroke === null || !commit) return;
+    const points = simplifyInkStroke(stroke.points);
+    if (points.length === 0) return;
+    const docId = loadedDocId;
+    if (docId === null) return;
+    const ink: PdfInkStroke = {
+      id: `ink-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      color: stroke.color,
+      size: stroke.size,
+      mode: stroke.mode,
+      block: stroke.block,
+      points,
+    };
+    const list = [...(docInk.get(stroke.page) ?? []), ink];
+    docInk.set(stroke.page, list);
+    void savePdfInkPage(docId, stroke.page, list).catch(() => deps.toast('批注保存失败，请重试'));
+    repaintInkPage(stroke.page);
+    syncInkUi();
+  }
+
+  function setPenActive(active: boolean): void {
+    if (penActive === active) return;
+    penActive = active;
+    if (!active) discardInkStroke();
+    if (tapTimer !== null) {
+      window.clearTimeout(tapTimer);
+      tapTimer = null;
+    }
+    penBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    pageRoot.setAttribute('data-pen', active ? '1' : '0');
+    inkBar.hidden = !active;
+    // 玻璃材质只在浮层真正可见时挂上，避免隐藏层占用同屏玻璃层预算
+    inkBar.classList.toggle('glass', active);
+    if (active) {
+      setBars('shown');
+      pageRoot.setAttribute('data-immersive', '0');
+      lastBarY = scrollTopNow();
+    }
+    syncInkUi();
+  }
+
+  // ── 扫描版 PDF OCR 进度与增量切换 ──
+  function setPendingCaptions(text: string): void {
+    for (const section of textSections) {
+      if (section.getAttribute('data-kind') !== 'pending') continue;
+      const page = section.getAttribute('data-page') ?? '';
+      const label = section.querySelector<HTMLElement>('.pdf-text__pending-label');
+      if (label !== null) label.textContent = `第 ${page} 页 · ${text}`;
+    }
+  }
+
+  function refreshOcrBar(): void {
+    if (ocrMode === 'hidden' || ocrDismissed) {
+      ocrBar.hidden = true;
+      ocrBar.classList.remove('glass');
+      return;
+    }
+    ocrBar.hidden = false;
+    ocrBar.classList.add('glass');
+    ocrBar.setAttribute('data-state', ocrMode);
+    ocrStatusText.textContent = ocrMode === 'running'
+      ? `扫描版 PDF · 正在识别文字 ${ocrDone} / ${ocrTotal}`
+      : `已暂停文字识别 ${ocrDone} / ${ocrTotal}`;
+    ocrFill.style.width = `${ocrTotal > 0 ? Math.round((ocrDone / ocrTotal) * 100) : 0}%`;
+    ocrReadBtn.hidden = reflow === null || contentMode === 'text';
+    ocrStopBtn.hidden = ocrMode !== 'running';
+    ocrResumeBtn.hidden = ocrMode !== 'paused';
+  }
+
+  function setOcrBar(mode: 'hidden' | 'running' | 'paused', done: number, total: number): void {
+    ocrMode = mode;
+    ocrDone = done;
+    ocrTotal = total;
+    refreshOcrBar();
+    if (mode === 'running') setPendingCaptions('正在识别文字…');
+    else if (mode === 'paused') setPendingCaptions('识别已暂停，点击顶部「继续识别」');
+  }
+
+  function ocrFocusPage(): number {
+    if (pageCount <= 0) return 1;
+    const progress = progressNow();
+    const page = parsePdfPageBid(progress?.bid ?? '') ?? currentSingle ?? 1;
+    return Math.max(1, Math.min(pageCount, page));
+  }
+
+  function beginReflowExtraction(docId: string, engine: PdfDocumentHandle, token: number, extractToken: number): void {
+    activeExtraction = { docId, engine, token, extractToken };
+    const runId = (ocrRunId += 1);
+    ocrStopRequested = false;
+    let ocrAttempted = false;
+    const valid = (): boolean => !(
+      destroyed
+      || token !== loadToken
+      || extractToken !== reflowToken
+      || handle !== engine
+      || runId !== ocrRunId
+    );
+    const startPage = ocrFocusPage();
+    void extractPdfReflow(docId, engine, pageCount, {
+      startPage,
+      isCancelled: () => !valid() || ocrStopRequested,
+      onOcrStart: ({ done, total, reflow: partial }) => {
+        if (!valid()) return;
+        ocrAttempted = true;
+        ocrActive = true;
+        reflow = partial;
+        setOcrBar('running', done, total);
+        if (!userChoseMode && contentMode === 'page' && partial.pages[startPage - 1]?.kind === 'text') {
+          switchContentMode('text', false);
+          ocrAutoSwitched = true;
+          deps.toast('已识别为文字并切换整页阅读');
+        }
+      },
+      onOcrPage: (pageResult, partial, done, total) => {
+        if (!valid()) return;
+        reflow = partial;
+        setOcrBar('running', done, total);
+        if (contentMode === 'text') updateTextDomPage(pageResult);
+        if (!userChoseMode && contentMode === 'page' && !ocrAutoSwitched
+          && pageResult.page === startPage && pageResult.kind === 'text') {
+          switchContentMode('text', false);
+          ocrAutoSwitched = true;
+          deps.toast('已识别为文字并切换整页阅读');
+        }
+      },
+      onOcrDone: ({ reflow: finalDoc, done, total, cancelled }) => {
+        if (!valid()) return;
+        ocrActive = false;
+        reflow = finalDoc;
+        if (cancelled) {
+          setOcrBar('paused', done, total);
+          return;
+        }
+        rebuildTextDom(finalDoc);
+        if (!userChoseMode && !ocrAutoSwitched && finalDoc.usable) {
+          switchContentMode('text', false);
+          ocrAutoSwitched = true;
+          deps.toast(`已完成文字识别（${total} 页），已切换整页阅读`);
+        } else if (ocrAutoSwitched) {
+          deps.toast(`文字识别完成（${total} 页）`);
+        } else if (finalDoc.usable) {
+          deps.toast(`文字识别完成（${total} 页），可在阅读模式中切换文本重排`);
+        } else {
+          deps.toast('未识别出可读文字，已保留原版页面');
+        }
+        setOcrBar('hidden', done, total);
+      },
+    })
+      .then((doc) => {
+        if (!valid()) return;
+        ocrActive = false;
+        if (ocrAttempted) return;
+        reflow = doc;
+        if (doc.usable && !userChoseMode) {
+          switchContentMode('text', false);
+          deps.toast('已切换为文本重排阅读');
+        } else if (!doc.usable && !userChoseMode) {
+          deps.toast('未检测到可读文字层，保持原版页面');
+        }
+      })
+      .catch(() => {
+        if (!valid()) return;
+        ocrActive = false;
+        if (ocrMode === 'running') setOcrBar('paused', ocrDone, ocrTotal);
+        deps.toast('文字识别失败，已保留原版页面');
+      });
+  }
+
+  function resumeOcr(): void {
+    const active = activeExtraction;
+    if (active === null || ocrActive || destroyed || handle !== active.engine) return;
+    reflowToken += 1;
+    ocrDismissed = false;
+    ocrAutoSwitched = false;
+    beginReflowExtraction(active.docId, active.engine, active.token, reflowToken);
+  }
+
   // ── 布局与界面状态 ──
   function maxZoom(): number {
     return contentMode === 'text' ? TEXT_ZOOM_MAX : PDF_ZOOM_MAX;
@@ -864,14 +1636,16 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       if (manual) deps.toast('正在提取文字，请稍候');
       return;
     }
+    discardInkStroke();
     const anchor = progressNow();
-    if (manual) userChoseMode = true;
+    if (manual || next === 'page') userChoseMode = true;
     contentMode = next;
     tx = 0;
     ty = 0;
     zoom = 1;
     if (next === 'text') {
       if (textBody === null && reflow !== null) buildTextDom(reflow);
+      else repaintAllTextInk();
       releaseAllPageRenders();
       pages.hidden = true;
       textRoot.hidden = false;
@@ -882,6 +1656,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       textRoot.hidden = true;
       pages.hidden = false;
       fitPage = layout === 'single';
+      repaintAllPageInk();
     }
     const target = readPdfProgress(anchor, pageCount);
     if (layout === 'single' && next === 'text') currentSingle = target.page;
@@ -890,6 +1665,8 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     else scrollToAnchor(anchor);
     renderVisible();
     paintProgress();
+    refreshOcrBar();
+    syncInkUi();
   }
 
   // ── 缩放 / 模式 / 翻页 ──
@@ -1332,6 +2109,30 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function onPointerDown(event: PointerEvent): void {
     if (pageCount === 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (penActive) {
+      if (pointers.size === 2) {
+        if (activeStroke !== null) discardInkStroke();
+        pan = null;
+        moved = true;
+        beginPinch();
+        return;
+      }
+      if (pointers.size === 1) {
+        moved = true;
+        pan = null;
+        panDx = 0;
+        panDy = 0;
+        if (beginInkStroke(event)) {
+          event.preventDefault();
+          try {
+            stage.setPointerCapture(event.pointerId);
+          } catch {
+            /* 合成事件可能没有活动指针 */
+          }
+        }
+      }
+      return;
+    }
     if (pointers.size === 2) {
       pan = null;
       moved = true;
@@ -1372,6 +2173,10 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function onPointerMove(event: PointerEvent): void {
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (activeStroke !== null && activeStroke.pointerId === event.pointerId) {
+      appendInkPoint(event);
+      return;
+    }
     if (pinch !== null && pointers.size >= 2) {
       const [a, b] = [...pointers.values()];
       if (a === undefined || b === undefined) return;
@@ -1427,6 +2232,11 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   function onPointerEnd(event: PointerEvent, cancelled: boolean): void {
     if (!pointers.has(event.pointerId)) return;
     pointers.delete(event.pointerId);
+    if (activeStroke !== null && activeStroke.pointerId === event.pointerId) {
+      finishInkStroke(!cancelled);
+      return;
+    }
+    if (penActive && pinch === null) return;
     if (pinch !== null) {
       if (pointers.size < 2) finishPinch(!cancelled);
       return;
@@ -1491,6 +2301,18 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     const token = (loadToken += 1);
     reflowToken += 1;
     destroyHandle();
+    ocrRunId += 1;
+    ocrActive = false;
+    ocrStopRequested = false;
+    ocrDismissed = false;
+    ocrAutoSwitched = false;
+    activeExtraction = null;
+    setOcrBar('hidden', 0, 0);
+    discardInkStroke();
+    setPenActive(false);
+    inkLoadToken += 1;
+    docInk.clear();
+    loadInkForDoc(docId);
     contentMode = 'page';
     reflow = null;
     userChoseMode = false;
@@ -1546,25 +2368,14 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         if (layout === 'single') currentSingle = readPdfProgress(saved, pageCount).page;
         layoutNow(false);
         if (saved !== null) scrollToAnchor(saved);
+        repaintAllInk();
+        syncInkUi();
         renderVisible();
         paintProgress();
 
-        // 后台提取文字层：整篇可用且有文字层时自动进入文本重排
+        // 后台提取文字层：数字版自动进入文本重排；扫描版走离线 OCR 并逐页增量展示
         const extractToken = (reflowToken += 1);
-        void extractPdfReflow(docId, engine, pageCount, () => (
-          destroyed || token !== loadToken || extractToken !== reflowToken || handle !== engine
-        ))
-          .then((doc) => {
-            if (destroyed || token !== loadToken || extractToken !== reflowToken || handle !== engine) return;
-            reflow = doc;
-            if (doc.usable && !userChoseMode) {
-              switchContentMode('text', false);
-              deps.toast('已切换为文本重排阅读');
-            } else if (!doc.usable && !userChoseMode) {
-              deps.toast('未检测到可读文字层，保持原版页面');
-            }
-          })
-          .catch(() => undefined);
+        beginReflowExtraction(docId, engine, token, extractToken);
       })
       .catch((error: unknown) => {
         if (destroyed || token !== loadToken) return;
@@ -1610,6 +2421,15 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       destroyed = true;
       loadToken += 1;
       reflowToken += 1;
+      ocrRunId += 1;
+      inkLoadToken += 1;
+      activeExtraction = null;
+      ocrActive = false;
+      discardInkStroke();
+      if (previewCanvas !== null) {
+        previewCanvas.remove();
+        previewCanvas = null;
+      }
       if (activePdfProgress !== null && activePdfProgress.docId === loadedDocId) activePdfProgress = null;
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);

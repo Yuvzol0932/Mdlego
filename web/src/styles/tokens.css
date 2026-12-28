@@ -36,6 +36,14 @@
   --mark-blue: #b9d4e8;
   --mark-pink: #eec9cf;
 
+  /* ── PDF 自由涂鸦笔颜色（选择器与墨迹共用） ──── */
+  --pdf-pen-red: #d64545;
+  --pdf-pen-blue: #2f6fd0;
+  --pdf-pen-green: #2e8b57;
+  --pdf-pen-orange: #d97706;
+  --pdf-pen-violet: #7c4dcc;
+  --pdf-pen-ink: #1f1c17;
+
   /* ── 字号：档位 1..7，默认档位 3 = 18px ────────── */
   /* 档位基准与最终字号分开：最终值 = 基准 + 字体修正（见 [data-font] 段） */
   --fs-scale-step: 18px;
@@ -83,6 +91,7 @@
 
   /* ── 层级标尺（全应用唯一 z-index 来源） ──────── */
   --z-dock: 35;
+  --z-ink-preview: 50;
   --z-mask-under: 38;
   --z-mask-scrim: 39;
   --z-mask: 40;
@@ -135,7 +144,7 @@
   --font-sans: system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC",
     "Source Han Sans SC", "Microsoft YaHei", sans-serif;
   --font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC",
-    "Source Han Serif CN", serif;
+    "Source Han Serif CN", serif, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", Consolas, monospace;
 
   /* 当前生效的正文字体，由 data-font 决定 */

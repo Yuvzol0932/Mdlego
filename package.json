@@ -1,6 +1,6 @@
 {
   "name": "mdlego",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "private": true,
   "license": "MIT",
   "description": "墨读 Mdlego — 离线优先的 Android Markdown 阅读器（阅读 · 批注 · 查词 · 编辑）",
@@ -31,7 +31,8 @@
     "@capacitor/core": "8.6.2",
     "katex": "^0.19.1",
     "markdown-it": "15.0.3",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.2",

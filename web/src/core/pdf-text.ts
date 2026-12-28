@@ -28,6 +28,8 @@ export interface PdfPageTextInput {
   readonly width: number;
   readonly height: number;
   readonly spans: readonly PdfTextSpan[];
+  /** 来自 OCR 的逐行文本：行框更大/间距不均，重排时启用词条与例释分行规则。 */
+  readonly ocr?: boolean;
 }
 
 export type PdfFallbackReason = 'scan' | 'garbled' | 'empty' | 'diagram';
@@ -43,7 +45,9 @@ export interface PdfTextBlock {
 
 export type PdfReflowPage =
   | { readonly page: number; readonly kind: 'text'; readonly blocks: readonly PdfTextBlock[] }
-  | { readonly page: number; readonly kind: 'fallback'; readonly reason: PdfFallbackReason };
+  | { readonly page: number; readonly kind: 'fallback'; readonly reason: PdfFallbackReason }
+  /** 仅 OCR 增量流程使用：该页尚未识别完成，视图显示占位直到识别结果到达。 */
+  | { readonly page: number; readonly kind: 'pending' };
 
 export interface PdfReflowDocument {
   readonly pages: readonly PdfReflowPage[];
@@ -405,7 +409,10 @@ function buildLines(spans: readonly PdfTextSpan[]): RawLine[] {
     };
     for (const span of bucket.spans) {
       const font = Math.max(bucket.height, span.h);
-      const gapLimit = Math.max(12, font * 1.8);
+      // OCR 行框的双栏栏间距通常只有 1.4~1.8 倍字高，阈值过大会把左右栏拼成一行，
+      // 后面的分栏逻辑就再也找不到「同行左右片段」。1.25 倍字高既能让同一行内的
+      // 词/音标片段合并，又能保留正常的栏间留白。
+      const gapLimit = Math.max(7, Math.min(font * 1.25, 13));
       if (segment.length > 0 && span.x - segRight > gapLimit) flush();
       segment.push(span);
       segRight = Math.max(segRight, span.x + span.w);
@@ -477,7 +484,9 @@ function isTableGroups(groups: readonly (readonly RawLine[])[]): boolean {
     );
     if (matched) aligned += 1;
   }
-  if (aligned / reference.length < 0.65) return false;
+  // 真正的表格几乎每一行都在所有列上有对应单元格；双栏正文/词条书
+  // 因行短且共享基线网格，偶尔会有六成左右的行纵向对齐，不能据此误判成表格
+  if (aligned / reference.length < 0.85) return false;
   const chars = groups.flat().map((line) => line.charCount);
   if (median(chars) <= 16) return true;
   // 首列短标签 + 行距远大于字高：允许长单元格折行的表格
@@ -596,23 +605,24 @@ function sameRow(a: RawLine, b: RawLine): boolean {
   return Math.abs(lineCenterY(a) - lineCenterY(b)) <= tolerance;
 }
 
-/** 同一行里横向分离的多个片段（表格行 / 分栏并行行）所涉及的行。 */
+/**
+ * 同一行里横向分离的两个片段（分栏并行行）所涉及的行。
+ *
+ * 只收集「同行恰好两段」的行：3 列以上的表格行、页脚复习词表行不参与
+ * 分栏判据，否则它们位于中缝的单元格会把左右两栏的横向跨度桥接成一段，
+ * 导致整页分栏失效；多列表格仍由后续 xGroups 与 isTableGroups 识别。
+ */
 function collectRowPeers(lines: readonly RawLine[]): Set<RawLine> {
-  const sorted = [...lines].sort((a, b) => lineCenterY(a) - lineCenterY(b));
   const peers = new Set<RawLine>();
-  for (let i = 0; i < sorted.length; i += 1) {
-    const a = sorted[i];
-    if (a === undefined) continue;
-    for (let j = i + 1; j < sorted.length; j += 1) {
-      const b = sorted[j];
-      if (b === undefined) continue;
-      if (lineCenterY(b) - lineCenterY(a) > Math.max(24, a.fontHeight * 1.2)) break;
+  for (const a of lines) {
+    let horizontalPeers = 0;
+    for (const b of lines) {
+      if (a === b) continue;
+      if (Math.abs(lineCenterY(b) - lineCenterY(a)) > Math.max(12, a.fontHeight * 1.2)) continue;
       if (!sameRow(a, b)) continue;
-      if (b.x0 > a.x1 + 1 || a.x0 > b.x1 + 1) {
-        peers.add(a);
-        peers.add(b);
-      }
+      if (b.x0 > a.x1 + 1 || a.x0 > b.x1 + 1) horizontalPeers += 1;
     }
+    if (horizontalPeers === 1) peers.add(a);
   }
   return peers;
 }
@@ -652,6 +662,44 @@ function splitByRowColumns(
   const rowTolerance = Math.max(3, bodyFont * 0.7);
   const above: RawLine[] = [];
   const below: RawLine[] = [];
+  const assignToColumn = (line: RawLine): boolean => {
+    const width = Math.max(1, line.x1 - line.x0);
+    const cy = lineCenterY(line);
+    const distanceToPeers = cy < minPeerY ? minPeerY - cy : cy > maxPeerY ? cy - maxPeerY : 0;
+    // 只处理紧邻同行片段区的跨页续行；远离的窄行可能是嵌套分栏（页脚词表）被误吸，
+    // 应继续按栏上/栏下段落处理。
+    if (distanceToPeers > Math.max(40, bodyFont * 8)) return false;
+    let best = -1;
+    let bestOverlap = 0;
+    let positive = 0;
+    for (let g = 0; g < spans.length; g += 1) {
+      const span = spans[g];
+      if (span === undefined) continue;
+      const overlap = overlapLength(line.x0, line.x1, span.x0, span.x1);
+      if (overlap > 0) {
+        positive += 1;
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          best = g;
+        }
+      }
+    }
+    const target = best >= 0 ? spans[best] : undefined;
+    const slack = Math.max(2, bodyFont * 0.5);
+    // 横跨两栏的标题/通栏段不归入任何一栏；只有完全落在单一栏宽内的续行
+    // （例如右栏顶部的跨页续段）才归回所属栏，不能被当作「栏上段落」提前输出。
+    if (
+      positive === 1
+      && target !== undefined
+      && bestOverlap >= width * 0.85
+      && line.x0 >= target.x0 - slack
+      && line.x1 <= target.x1 + slack
+    ) {
+      groups[best]?.push(line);
+      return true;
+    }
+    return false;
+  };
   for (const line of lines) {
     const assigned = groupIndex.get(line);
     if (assigned !== undefined) {
@@ -661,6 +709,7 @@ function splitByRowColumns(
     const cy = lineCenterY(line);
     const outsideTable = cy < minPeerY - rowTolerance || cy > maxPeerY + rowTolerance;
     if (outsideTable) {
+      if (assignToColumn(line)) continue;
       if (cy < minPeerY) above.push(line);
       else below.push(line);
       continue;
@@ -712,7 +761,7 @@ function orderLines(lines: readonly RawLine[], bodyFont: number, depth = 0): Raw
     return out;
   }
 
-  const xGroups = clusterAxis(lines, (line) => line.x0, (line) => line.x1, Math.max(8, bodyFont * 1.2));
+  const xGroups = clusterAxis(lines, (line) => line.x0, (line) => line.x1, Math.max(6, bodyFont * 0.85));
   if (xGroups.length >= 2) {
     if (isTableGroups(xGroups)) return [buildTableRows(xGroups)];
     return xGroups.flatMap((group) => orderLines(group, bodyFont, depth + 1));
@@ -740,6 +789,21 @@ function isBulletLine(text: string): boolean {
   return BULLET_RE.test(text);
 }
 
+/** 词条头：英文词头（可带选项/编号）后紧跟音标或括号释义，如 `situation /ˌsɪtʃuˈeɪʃən/`。 */
+const VOCAB_HEADWORD_RE = /^[A-Za-z][A-Za-z'’\- ]{0,32}[:：]?\s*[/\[(（]/;
+/** 词条例释标签：例句 / 记忆 / 搭配 / 同派反义等，独立成段便于扫读。 */
+const VOCAB_LABEL_RE = /^(?:[\[【［(（]\s*(?:例|记|搭|同|派|反|辨|考|真|译|题|用|注|联|扩|比|源|词根|提示)|(?:n|v|vt|vi|adj|adv|prep|conj|pron|num|art|aux|int|pl)\s*[.．])/i;
+
+function isVocabHeadwordLine(line: RawLine, ocr: boolean): boolean {
+  if (!ocr || line.charCount > 64) return false;
+  return VOCAB_HEADWORD_RE.test(line.text) && /\//.test(line.text);
+}
+
+function isVocabLabelStart(text: string, ocr: boolean): boolean {
+  if (!ocr) return false;
+  return VOCAB_LABEL_RE.test(text.trim());
+}
+
 /** 拼接同一个段落里的多行：英文补空格/还原行尾连字符，CJK 直接相连。 */
 export function joinLogicalLines(lines: readonly string[]): string {
   let out = '';
@@ -765,7 +829,7 @@ export function joinLogicalLines(lines: readonly string[]): string {
   return cleanupLineText(out);
 }
 
-function assembleBlocks(lines: readonly RawLine[], bodyFont: number): PdfTextBlock[] {
+function assembleBlocks(lines: readonly RawLine[], bodyFont: number, ocr = false): PdfTextBlock[] {
   const ordered = sortTopDown(lines);
   if (ordered.length === 0) return [];
   const leafLeft = Math.min(...ordered.map((line) => line.x0));
@@ -795,6 +859,16 @@ function assembleBlocks(lines: readonly RawLine[], bodyFont: number): PdfTextBlo
     if (line.tableRow === true) {
       flush();
       blocks.push({ kind: 'row', text: line.text });
+      continue;
+    }
+    if (isVocabHeadwordLine(line, ocr)) {
+      flush();
+      blocks.push({ kind: 'heading', level: 3, text: line.text });
+      continue;
+    }
+    if (isVocabLabelStart(line.text, ocr)) {
+      flush();
+      para.push(line);
       continue;
     }
     const headingLevel = headingLevelOf(line, bodyFont);
@@ -832,7 +906,96 @@ function assembleBlocks(lines: readonly RawLine[], bodyFont: number): PdfTextBlo
   return blocks;
 }
 
-/** 把一页的定位文本重排成块；文字层不可用时返回 fallback 原因。 */
+export interface PdfOcrWordBox {
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface PdfOcrLineBox extends PdfOcrWordBox {
+  readonly words?: readonly PdfOcrWordBox[];
+}
+
+/**
+ * 用 OCR 的词级文字框重建一行文本：
+ * OCR 引擎常把英文单词间的空格吞掉（"difficultfinancialsituation"），
+ * 但词框之间的几何间距还在 —— 英文按小间距补空格，CJK 之间不插空格。
+ */
+export function joinOcrLineWords(words: readonly PdfOcrWordBox[], lineText: string): string {
+  const clean = words
+    .map((word) => ({ ...word, text: normalizePdfText(word.text).trim() }))
+    .filter((word) => word.text.length > 0 && [word.x, word.y, word.width, word.height].every(Number.isFinite))
+    .sort((a, b) => a.x - b.x);
+  if (clean.length === 0) return normalizePdfText(lineText).trim();
+  const first = clean[0];
+  if (first === undefined) return normalizePdfText(lineText).trim();
+  if (clean.length === 1) return cleanupLineText(first.text);
+  let out = first.text;
+  let prev = first;
+  for (let i = 1; i < clean.length; i += 1) {
+    const word = clean[i];
+    if (word === undefined) continue;
+    const gap = word.x - (prev.x + prev.width);
+    const font = Math.max(1, (prev.height + word.height) / 2);
+    const last = lastVisibleChar(out);
+    const head = firstVisibleChar(word.text);
+    if (last !== null && head !== null && needsSpace(last, head, gap, font)) out += ' ';
+    out += word.text;
+    prev = word;
+  }
+  return cleanupLineText(out);
+}
+
+/**
+ * 把 OCR 检测到的一行按大间距拆成多个片段：
+ * 部分引擎（Tesseract / ML Kit）会把同一水平线上左右两栏的文字连成一行，
+ * 直接用整行包围盒会横跨两栏导致串栏；词框之间的大留白就是栏间缝。
+ */
+export function splitOcrLineSegments(line: PdfOcrLineBox): Array<{ text: string; x: number; y: number; width: number; height: number }> {
+  const words = (line.words ?? [])
+    .map((word) => ({ ...word, text: normalizePdfText(word.text).trim() }))
+    .filter((word) => word.text.length > 0 && [word.x, word.y, word.width, word.height].every(Number.isFinite) && word.width > 0)
+    .sort((a, b) => a.x - b.x);
+  if (words.length === 0) {
+    const text = normalizePdfText(line.text).trim();
+    return text.length > 0 && line.width > 0
+      ? [{ text, x: line.x, y: line.y, width: line.width, height: Math.max(1, line.height) }]
+      : [];
+  }
+  const heights = words.map((word) => Math.max(1, word.height)).sort((a, b) => a - b);
+  const font = heights[Math.floor(heights.length / 2)] ?? Math.max(1, line.height);
+  const gapLimit = Math.max(8, font * 0.9);
+  const segments: Array<{ text: string; x: number; y: number; width: number; height: number }> = [];
+  let group: PdfOcrWordBox[] = [];
+  const flush = (): void => {
+    const first = group[0];
+    const last = group[group.length - 1];
+    if (first === undefined || last === undefined) {
+      group = [];
+      return;
+    }
+    const text = joinOcrLineWords(group, group.map((word) => word.text).join(' '));
+    const x = Math.min(...group.map((word) => word.x));
+    const right = Math.max(...group.map((word) => word.x + word.width));
+    if (text.length > 0 && right > x) {
+      segments.push({ text, x, y: line.y, width: right - x, height: Math.max(1, line.height) });
+    }
+    group = [];
+  };
+  for (const word of words) {
+    const prev = group[group.length - 1];
+    if (prev !== undefined && word.x - (prev.x + prev.width) > gapLimit) flush();
+    group.push(word);
+  }
+  flush();
+  return segments;
+}
+
+/**
+ * 把一页的定位文本重排成块；文字层不可用时返回 fallback 原因。
+ */
 export function reflowPdfPage(input: PdfPageTextInput): PdfReflowPage {
   const rawCombined = input.spans.map((span) => span.text).join(' ');
   const normalizedCombined = normalizePdfText(rawCombined);
@@ -859,7 +1022,7 @@ export function reflowPdfPage(input: PdfPageTextInput): PdfReflowPage {
   const bodyFont = weightedMedianFont(lines);
   const leaves = orderLines(lines, bodyFont);
   const blocks: PdfTextBlock[] = [];
-  for (const leaf of leaves) blocks.push(...assembleBlocks(leaf, bodyFont));
+  for (const leaf of leaves) blocks.push(...assembleBlocks(leaf, bodyFont, input.ocr === true));
   if (blocks.length === 0) {
     return { page: input.page, kind: 'fallback', reason: 'empty' };
   }

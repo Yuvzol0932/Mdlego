@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
       最小权限原则：仅申请 INTERNET 权限用于应用内检查更新（公开的 latest.json / Release 元数据）。
@@ -8,6 +9,8 @@
       Capacitor 的本地页面走 assets 拦截器，从系统「打开 / 分享」进来的文件由 ContentResolver 读取。
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- ML Kit 传递依赖的遥测组件顺带声明；离线内置模型识别不需要网络状态，显式剔除保持最小权限 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <application
         android:allowBackup="true"

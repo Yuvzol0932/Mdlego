@@ -53,7 +53,7 @@ export async function collectBackupData(): Promise<BackupData> {
 export async function applyBackupData(data: BackupData): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(['docs', 'marks', 'tasks', 'sessions', 'pdfs'], 'readwrite');
+    const tx = db.transaction(['docs', 'marks', 'tasks', 'sessions', 'pdfs', 'pdfOcr', 'pdfInk'], 'readwrite');
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('恢复事务失败'));
     tx.onabort = () => reject(tx.error ?? new Error('恢复事务被中止'));
@@ -67,6 +67,8 @@ export async function applyBackupData(data: BackupData): Promise<void> {
     tasks.clear();
     sessions.clear();
     pdfs.clear();
+    tx.objectStore('pdfOcr').clear();
+    tx.objectStore('pdfInk').clear();
     for (const doc of data.docs) docs.put(doc);
     for (const mark of data.marks) marks.put(mark);
     for (const task of data.tasks) tasks.put(task);

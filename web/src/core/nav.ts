@@ -22,6 +22,7 @@ export function topPage(nav: NavState): Page {
 /** 页面的稳定键，用于页面缓存与滚动位置记忆。 */
 export function pageKey(page: Page): string {
   if (page.kind === 'tab') return `tab:${page.tab}`;
+  if (page.kind === 'settings-section') return `settings-section:${page.section}`;
   return `${page.kind}:${page.docId}`;
 }
 

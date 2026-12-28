@@ -8,6 +8,8 @@ www/
 
 # pdfjs runtime assets copied by vite plugin (generated from node_modules)
 web/public/pdfjs/
+# tesseract.js browser OCR runtime copied by vite plugin (language data lives in web/ocr-data)
+web/public/ocr/
 
 # android build artifacts (source stays tracked)
 android/.gradle/

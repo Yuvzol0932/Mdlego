@@ -4,6 +4,9 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
@@ -26,6 +29,11 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -93,6 +101,9 @@ public class MdlegoNative extends Plugin {
 
     /** 大 PDF 分块传输期间的原生缓存文件，key 为 cacheId。 */
     private final Map<String, File> importCaches = new ConcurrentHashMap<>();
+
+    /** 离线 OCR 识别器（中文 + 拉丁字母内置模型），首次识别时惰性创建。 */
+    private TextRecognizer textRecognizer;
 
     /**
      * 已注册的预测式返回回调（Android 13+）。
@@ -195,6 +206,12 @@ public class MdlegoNative extends Plugin {
                 unregisterBackCallback();
             } catch (Throwable ignored) {
                 // 已随窗口一起销毁，无需再处理
+            }
+        }
+        synchronized (this) {
+            if (textRecognizer != null) {
+                textRecognizer.close();
+                textRecognizer = null;
             }
         }
         super.handleOnDestroy();
@@ -518,6 +535,90 @@ public class MdlegoNative extends Plugin {
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
+    }
+
+    private synchronized TextRecognizer getTextRecognizer() {
+        if (textRecognizer == null) {
+            textRecognizer = TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
+        }
+        return textRecognizer;
+    }
+
+    /** 把 ML Kit 的矩形转成 JS 坐标对象。 */
+    private JSObject rectObject(Rect r) {
+        JSObject obj = new JSObject();
+        obj.put("x", r.left);
+        obj.put("y", r.top);
+        obj.put("width", r.width());
+        obj.put("height", r.height());
+        return obj;
+    }
+
+    /**
+     * JS 侧调用：离线 OCR 识别一页页面图片（JPEG base64）。
+     *
+     * 返回行级文本框与词级文本框（图片像素坐标），Web 层据此还原双栏阅读顺序并补英文空格。
+     * 模型随 APK 内置，全程不联网；识别失败时 reject，让 Web 层把该页回退成原版图。
+     */
+    @PluginMethod
+    public void recognizeText(PluginCall call) {
+        String base64 = call.getString("base64");
+        if (base64 == null || base64.isEmpty()) {
+            call.reject("缺少页面图片数据");
+            return;
+        }
+        final Bitmap bitmap;
+        try {
+            byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
+            bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Exception e) {
+            call.reject("页面图片解码失败");
+            return;
+        }
+        if (bitmap == null) {
+            call.reject("无法解析页面图片");
+            return;
+        }
+        InputImage image = InputImage.fromBitmap(bitmap, 0);
+        getTextRecognizer().process(image)
+                .addOnSuccessListener(result -> {
+                    try {
+                        JSObject ret = new JSObject();
+                        ret.put("width", bitmap.getWidth());
+                        ret.put("height", bitmap.getHeight());
+                        JSArray lines = new JSArray();
+                        for (Text.TextBlock block : result.getTextBlocks()) {
+                            for (Text.Line line : block.getLines()) {
+                                Rect rect = line.getBoundingBox();
+                                String text = line.getText();
+                                if (rect == null || text == null || text.trim().isEmpty()) continue;
+                                JSObject item = rectObject(rect);
+                                item.put("text", text);
+                                JSArray words = new JSArray();
+                                for (Text.Element element : line.getElements()) {
+                                    Rect er = element.getBoundingBox();
+                                    String et = element.getText();
+                                    if (er == null || et == null || et.trim().isEmpty()) continue;
+                                    JSObject word = rectObject(er);
+                                    word.put("text", et);
+                                    words.put(word);
+                                }
+                                item.put("words", words);
+                                lines.put(item);
+                            }
+                        }
+                        ret.put("lines", lines);
+                        call.resolve(ret);
+                    } catch (Exception e) {
+                        call.reject("整理识别结果失败：" + e.getMessage(), e);
+                    } finally {
+                        bitmap.recycle();
+                    }
+                })
+                .addOnFailureListener(e -> {
+                    bitmap.recycle();
+                    call.reject("文字识别失败：" + e.getMessage(), e);
+                });
     }
 
     /** 从 provider 查询显示名。 */

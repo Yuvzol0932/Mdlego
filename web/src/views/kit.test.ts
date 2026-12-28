@@ -77,9 +77,21 @@ describe('组件展示页', () => {
 });
 
 describe('设置页外观区', () => {
-  it('展示界面风格切换与 9 套主题选项，并保留材质与玻璃强度控件', () => {
+  it('一级设置页展示分组分类入口，不再把全部控件挤在一页', () => {
     const { store, deps } = rig();
     const page = renderSettings(store.getState(), deps);
+    for (const id of ['reading', 'appearance', 'lookup', 'data', 'backup', 'about']) {
+      expect(page.querySelector(`[data-testid="settings-section-${id}"]`), id).not.toBeNull();
+    }
+    expect(page.querySelector('[data-testid="theme-slate"]')).toBeNull();
+    expect(page.querySelector('[data-testid="eye-care-switch"]')).toBeNull();
+    page.querySelector<HTMLElement>('[data-testid="settings-section-appearance"]')?.click();
+    expect(store.getState().nav.pages.at(-1)).toEqual({ kind: 'settings-section', section: 'appearance' });
+  });
+
+  it('外观二级页展示界面风格切换与 9 套主题选项，并保留材质与玻璃强度控件', () => {
+    const { store, deps } = rig();
+    const page = renderSettings(store.getState(), deps, 'appearance');
     for (const id of ['ui-style-obsidian', 'ui-style-classic', 'theme-system', 'theme-obsidian', 'theme-frost', 'theme-porcelain', 'theme-twilight', 'theme-celadon', 'theme-warm-paper', 'theme-warm-night', 'theme-slate', 'material-glass', 'glass-level']) {
       expect(page.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
     }
@@ -88,7 +100,7 @@ describe('设置页外观区', () => {
   });
   it('点界面风格可一键切换经典装帧与极简曜石并联动推荐主题', () => {
     const { store, deps } = rig();
-    const page = renderSettings(store.getState(), deps);
+    const page = renderSettings(store.getState(), deps, 'appearance');
     page.querySelector<HTMLElement>('[data-testid="ui-style-classic"]')?.click();
     expect(store.getState().settings.uiStyle).toBe('classic');
     page.querySelector<HTMLElement>('[data-testid="ui-style-obsidian"]')?.click();
@@ -96,13 +108,22 @@ describe('设置页外观区', () => {
   });
   it('点主题立刻改状态（即时预览走根节点属性，不需要刷新）', () => {
     const { store, deps } = rig();
-    renderSettings(store.getState(), deps).querySelector<HTMLElement>('[data-testid="theme-slate"]')?.click();
+    renderSettings(store.getState(), deps, 'appearance').querySelector<HTMLElement>('[data-testid="theme-slate"]')?.click();
     expect(store.getState().settings.theme).toBe('slate');
   });
 
-  it('关于区展示检查更新按钮与自动检查开关，开关切换即时更新设置', () => {
+  it('阅读二级页保留字号/行距/护眼等控件与实时预览', () => {
     const { store, deps } = rig();
-    const page = renderSettings(store.getState(), deps);
+    const page = renderSettings(store.getState(), deps, 'reading');
+    for (const id of ['type-scale', 'line-scale', 'eye-care-switch', 'para-scale', 'font-serif', 'font-sans', 'keep-awake', 'type-preview']) {
+      expect(page.querySelector(`[data-testid="${id}"]`), id).not.toBeNull();
+    }
+    expect(page.querySelector('[data-testid="check-update-btn"]')).toBeNull();
+  });
+
+  it('关于二级页展示检查更新按钮与自动检查开关，开关切换即时更新设置', () => {
+    const { store, deps } = rig();
+    const page = renderSettings(store.getState(), deps, 'about');
     const btn = page.querySelector<HTMLButtonElement>('[data-testid="check-update-btn"]');
     const sw = page.querySelector<HTMLButtonElement>('[data-testid="auto-check-update-switch"]');
     expect(btn).not.toBeNull();
