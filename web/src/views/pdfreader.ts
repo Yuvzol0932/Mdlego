@@ -318,10 +318,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     text: '转为文字',
     hidden: '',
   });
-  ocrReadBtn.addEventListener('click', () => {
-    if (reflow !== null && contentMode !== 'text') switchContentMode('text', true);
-    refreshOcrBar();
-  });
+  ocrReadBtn.addEventListener('click', () => handleOcrPrimary());
   const ocrStopBtn = el('button', {
     class: 'ui-btn ui-btn--ghost ui-press pdf-ocr__btn',
     type: 'button',
@@ -350,7 +347,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   ocrCloseBtn.addEventListener('click', () => {
     if (ocrActive) ocrStopRequested = true;
     ocrDismissed = true;
-    ocrBar.hidden = true;
+    refreshOcrBar();
   });
   const ocrBar = el(
     'div',
@@ -437,7 +434,9 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
   let ocrStopRequested = false;
   let ocrDismissed = false;
   let ocrAutoSwitched = false;
-  let ocrMode: 'hidden' | 'running' | 'paused' = 'hidden';
+  let ocrComplete = false;
+  let ocrOffered = false;
+  let ocrMode: 'hidden' | 'offer' | 'running' | 'paused' = 'hidden';
   let ocrDone = 0;
   let ocrTotal = 0;
   let activeExtraction: { docId: string; engine: PdfDocumentHandle; token: number; extractToken: number } | null = null;
@@ -1429,22 +1428,40 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     ocrBar.hidden = false;
     ocrBar.classList.add('glass');
     ocrBar.setAttribute('data-state', ocrMode);
-    ocrStatusText.textContent = ocrMode === 'running'
-      ? `扫描版 PDF · 正在识别文字 ${ocrDone} / ${ocrTotal}`
-      : `已暂停文字识别 ${ocrDone} / ${ocrTotal}`;
     ocrFill.style.width = `${ocrTotal > 0 ? Math.round((ocrDone / ocrTotal) * 100) : 0}%`;
-    ocrReadBtn.hidden = reflow === null || contentMode === 'text';
-    ocrStopBtn.hidden = ocrMode !== 'running';
-    ocrResumeBtn.hidden = ocrMode !== 'paused';
+    ocrProgress.hidden = ocrMode === 'offer' && ocrDone === 0;
+    if (ocrMode === 'offer') {
+      ocrStatusText.textContent = ocrDone > 0
+        ? `扫描版 PDF · 已识别 ${ocrDone} / ${ocrTotal} 页`
+        : '扫描版 PDF · 可离线转为文字阅读';
+      ocrReadBtn.textContent = ocrComplete ? '进入文字阅读' : (ocrDone > 0 ? '继续识别' : '转为文字');
+      ocrReadBtn.hidden = false;
+      ocrStopBtn.hidden = true;
+      ocrResumeBtn.hidden = true;
+    } else if (ocrMode === 'running') {
+      ocrStatusText.textContent = `扫描版 PDF · 正在识别文字 ${ocrDone} / ${ocrTotal}`;
+      ocrReadBtn.hidden = true;
+      ocrStopBtn.hidden = false;
+      ocrResumeBtn.hidden = true;
+    } else {
+      ocrStatusText.textContent = `已暂停文字识别 ${ocrDone} / ${ocrTotal}`;
+      ocrReadBtn.hidden = true;
+      ocrStopBtn.hidden = true;
+      ocrResumeBtn.hidden = false;
+    }
+    const closeLabel = ocrMode === 'offer' ? '暂不转换' : '收起识别提示';
+    ocrCloseBtn.setAttribute('aria-label', closeLabel);
+    ocrCloseBtn.setAttribute('title', ocrMode === 'offer' ? '暂不' : '收起');
   }
 
-  function setOcrBar(mode: 'hidden' | 'running' | 'paused', done: number, total: number): void {
+  function setOcrBar(mode: 'hidden' | 'offer' | 'running' | 'paused', done: number, total: number): void {
     ocrMode = mode;
     ocrDone = done;
     ocrTotal = total;
     refreshOcrBar();
     if (mode === 'running') setPendingCaptions('正在识别文字…');
     else if (mode === 'paused') setPendingCaptions('识别已暂停，点击顶部「继续识别」');
+    else if (mode === 'offer') setPendingCaptions('点击顶部「转为文字」开始离线识别');
   }
 
   function ocrFocusPage(): number {
@@ -1454,11 +1471,60 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     return Math.max(1, Math.min(pageCount, page));
   }
 
-  function beginReflowExtraction(docId: string, engine: PdfDocumentHandle, token: number, extractToken: number): void {
+  /** 首次打开只探测：数字版保持自动文字重排，扫描版仅提示用户是否转为文字，不自动开始识别。 */
+  function probeReflowExtraction(docId: string, engine: PdfDocumentHandle, token: number, extractToken: number): void {
+    activeExtraction = { docId, engine, token, extractToken };
+    const runId = (ocrRunId += 1);
+    let offered = false;
+    const valid = (): boolean => !(
+      destroyed
+      || token !== loadToken
+      || extractToken !== reflowToken
+      || handle !== engine
+      || runId !== ocrRunId
+    );
+    void extractPdfReflow(docId, engine, pageCount, {
+      autoRun: false,
+      startPage: ocrFocusPage(),
+      isCancelled: () => !valid(),
+      onOcrAvailable: ({ done, total, complete, reflow: partial }) => {
+        if (!valid()) return;
+        offered = true;
+        ocrOffered = true;
+        ocrComplete = complete;
+        ocrActive = false;
+        ocrDismissed = false;
+        reflow = partial;
+        setOcrBar('offer', done, total);
+      },
+    })
+      .then((doc) => {
+        if (!valid() || offered) return;
+        reflow = doc;
+        if (doc.usable && !userChoseMode) {
+          switchContentMode('text', false);
+          deps.toast('已切换为文本重排阅读');
+        } else if (!doc.usable && !userChoseMode) {
+          deps.toast('未检测到可读文字层，保持原版页面');
+        }
+      })
+      .catch(() => {
+        // 后台探测失败保持原版页面，不打断阅读
+      });
+  }
+
+  /** 用户明确选择后开始/继续离线 OCR；识别到当前阅读页后自动切换到文本重排。 */
+  function startOcrRun(docId: string, engine: PdfDocumentHandle, token: number, extractToken: number): void {
     activeExtraction = { docId, engine, token, extractToken };
     const runId = (ocrRunId += 1);
     ocrStopRequested = false;
-    let ocrAttempted = false;
+    ocrDismissed = false;
+    ocrComplete = false;
+    ocrOffered = true;
+    ocrActive = true;
+    ocrAutoSwitched = false;
+    setOcrBar('running', ocrDone, ocrTotal);
+    let finished = false;
     const valid = (): boolean => !(
       destroyed
       || token !== loadToken
@@ -1472,9 +1538,9 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       isCancelled: () => !valid() || ocrStopRequested,
       onOcrStart: ({ done, total, reflow: partial }) => {
         if (!valid()) return;
-        ocrAttempted = true;
-        ocrActive = true;
         reflow = partial;
+        ocrDone = done;
+        ocrTotal = total;
         setOcrBar('running', done, total);
         if (!userChoseMode && contentMode === 'page' && partial.pages[startPage - 1]?.kind === 'text') {
           switchContentMode('text', false);
@@ -1485,6 +1551,8 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       onOcrPage: (pageResult, partial, done, total) => {
         if (!valid()) return;
         reflow = partial;
+        ocrDone = done;
+        ocrTotal = total;
         setOcrBar('running', done, total);
         if (contentMode === 'text') updateTextDomPage(pageResult);
         if (!userChoseMode && contentMode === 'page' && !ocrAutoSwitched
@@ -1496,9 +1564,13 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       },
       onOcrDone: ({ reflow: finalDoc, done, total, cancelled }) => {
         if (!valid()) return;
+        finished = true;
         ocrActive = false;
         reflow = finalDoc;
+        ocrDone = done;
+        ocrTotal = total;
         if (cancelled) {
+          ocrComplete = false;
           setOcrBar('paused', done, total);
           return;
         }
@@ -1514,19 +1586,22 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         } else {
           deps.toast('未识别出可读文字，已保留原版页面');
         }
+        ocrComplete = finalDoc.usable;
         setOcrBar('hidden', done, total);
       },
     })
       .then((doc) => {
         if (!valid()) return;
         ocrActive = false;
-        if (ocrAttempted) return;
-        reflow = doc;
-        if (doc.usable && !userChoseMode) {
-          switchContentMode('text', false);
-          deps.toast('已切换为文本重排阅读');
-        } else if (!doc.usable && !userChoseMode) {
-          deps.toast('未检测到可读文字层，保持原版页面');
+        if (finished) return;
+        if (ocrStopRequested) {
+          ocrComplete = false;
+          setOcrBar('paused', ocrDone, ocrTotal);
+          return;
+        }
+        if (doc.usable) {
+          reflow = doc;
+          ocrComplete = true;
         }
       })
       .catch(() => {
@@ -1539,11 +1614,36 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
 
   function resumeOcr(): void {
     const active = activeExtraction;
-    if (active === null || ocrActive || destroyed || handle !== active.engine) return;
-    reflowToken += 1;
-    ocrDismissed = false;
-    ocrAutoSwitched = false;
-    beginReflowExtraction(active.docId, active.engine, active.token, reflowToken);
+    if (active === null || ocrActive || destroyed || handle !== active.engine || ocrComplete) return;
+    const nextExtractToken = (reflowToken += 1);
+    startOcrRun(active.docId, active.engine, active.token, nextExtractToken);
+  }
+
+  function handleOcrPrimary(): void {
+    if (ocrActive) return;
+    if (ocrComplete && reflow !== null) {
+      ocrDismissed = true;
+      refreshOcrBar();
+      if (contentMode !== 'text') switchContentMode('text', true);
+      return;
+    }
+    resumeOcr();
+  }
+
+  function requestTextMode(): void {
+    if (ocrActive) {
+      switchContentMode('text', true);
+      return;
+    }
+    if (reflow !== null && ocrComplete) {
+      handleOcrPrimary();
+      return;
+    }
+    if (ocrOffered) {
+      resumeOcr();
+      return;
+    }
+    switchContentMode('text', true);
   }
 
   // ── 布局与界面状态 ──
@@ -1822,7 +1922,7 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         label: '文本重排',
         icon: 'type',
         checked: contentMode === 'text',
-        onSelect: () => switchContentMode('text', true),
+        onSelect: () => requestTextMode(),
       },
       {
         id: 'pdf-content-page',
@@ -2306,6 +2406,8 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
     ocrStopRequested = false;
     ocrDismissed = false;
     ocrAutoSwitched = false;
+    ocrComplete = false;
+    ocrOffered = false;
     activeExtraction = null;
     setOcrBar('hidden', 0, 0);
     discardInkStroke();
@@ -2373,9 +2475,9 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
         renderVisible();
         paintProgress();
 
-        // 后台提取文字层：数字版自动进入文本重排；扫描版走离线 OCR 并逐页增量展示
+        // 后台探测：数字版自动进入文本重排；扫描版只提示是否转为文字，由用户选择后再 OCR
         const extractToken = (reflowToken += 1);
-        beginReflowExtraction(docId, engine, token, extractToken);
+        probeReflowExtraction(docId, engine, token, extractToken);
       })
       .catch((error: unknown) => {
         if (destroyed || token !== loadToken) return;
@@ -2425,6 +2527,8 @@ export function createPdfReaderPage(initial: State, deps: ViewDeps): PageView {
       inkLoadToken += 1;
       activeExtraction = null;
       ocrActive = false;
+      ocrComplete = false;
+      ocrOffered = false;
       discardInkStroke();
       if (previewCanvas !== null) {
         previewCanvas.remove();

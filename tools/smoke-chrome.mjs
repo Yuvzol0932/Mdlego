@@ -1489,6 +1489,42 @@ async function main() {
       if (card) card.click();
       return !!card;
     })()`);
+    await sleep(1700);
+    const scanOffer = await evaluate(cdp, sid, `(() => {
+      const bar = document.querySelector('[data-testid="pdf-ocr-bar"]');
+      const read = document.querySelector('[data-testid="pdf-ocr-read"]');
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        barShown: bar !== null && !bar.hidden,
+        state: bar?.getAttribute('data-state') ?? '',
+        status: document.querySelector('[data-testid="pdf-ocr-status"]')?.textContent ?? '',
+        readText: read?.textContent?.trim() ?? '',
+        readShown: read !== null && !read.hidden,
+        stopShown: document.querySelector('[data-testid="pdf-ocr-stop"]')?.hidden === false,
+        textSections: document.querySelectorAll('.pdf-text__page').length,
+      };
+    })()`);
+    check('扫描版 PDF 首次打开不自动识别，保持原版页面并给出转换选择',
+      scanOffer.content === 'page' && scanOffer.barShown && scanOffer.state === 'offer'
+      && scanOffer.status.includes('扫描版 PDF') && scanOffer.readText === '转为文字' && scanOffer.readShown
+      && !scanOffer.stopShown && scanOffer.textSections === 0,
+      JSON.stringify(scanOffer));
+    await checkLayout(cdp, sid, 'PDF 扫描版首次打开选择提示');
+    await capture(cdp, sid, 'pdf-04-ocr-offer');
+
+    await click(cdp, sid, 'pdf-ocr-read');
+    await sleep(300);
+    const scanRunning = await evaluate(cdp, sid, `(() => {
+      const bar = document.querySelector('[data-testid="pdf-ocr-bar"]');
+      return {
+        state: bar?.getAttribute('data-state') ?? '',
+        stopShown: document.querySelector('[data-testid="pdf-ocr-stop"]')?.hidden === false,
+      };
+    })()`);
+    check('扫描版 PDF 点击「转为文字」后才开始离线识别',
+      scanRunning.state === 'running' && scanRunning.stopShown,
+      JSON.stringify(scanRunning));
+
     const scanResult = await evaluate(cdp, sid, `(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       for (let i = 0; i < 160; i += 1) {
@@ -1506,7 +1542,7 @@ async function main() {
         toast: document.querySelector('[data-testid="toast"]')?.textContent ?? '',
       };
     })()`);
-    check('扫描版 PDF 自动离线 OCR 并转为整页文字阅读',
+    check('扫描版 PDF 用户确认后离线 OCR 并转为整页文字阅读',
       scanResult.content === 'text' && scanResult.barHidden && scanResult.pages === 2
       && scanResult.kinds.every((k) => k === 'text')
       && scanResult.text.includes('Chapter One') && scanResult.text.includes('Chapter Two')
@@ -1526,7 +1562,33 @@ async function main() {
       if (card) card.click();
       return !!card;
     })()`);
-    await sleep(2300);
+    await sleep(1900);
+    const scanCachedOffer = await evaluate(cdp, sid, `(() => {
+      const bar = document.querySelector('[data-testid="pdf-ocr-bar"]');
+      return {
+        content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+        barShown: bar !== null && !bar.hidden,
+        state: bar?.getAttribute('data-state') ?? '',
+        status: document.querySelector('[data-testid="pdf-ocr-status"]')?.textContent ?? '',
+        readText: document.querySelector('[data-testid="pdf-ocr-read"]')?.textContent?.trim() ?? '',
+      };
+    })()`);
+    check('扫描版 OCR 已缓存时重新打开仍先询问，不直接跳文字重排',
+      scanCachedOffer.content === 'page' && scanCachedOffer.barShown && scanCachedOffer.state === 'offer'
+      && scanCachedOffer.status.includes('已识别 2 / 2 页') && scanCachedOffer.readText === '进入文字阅读',
+      JSON.stringify(scanCachedOffer));
+    await click(cdp, sid, 'pdf-ocr-close');
+    await sleep(250);
+    const scanClosed = await evaluate(cdp, sid, `({
+      content: document.querySelector('[data-testid="shell"]')?.getAttribute('data-content') ?? '',
+      barHidden: document.querySelector('[data-testid="pdf-ocr-bar"]')?.hidden === true,
+    })`);
+    check('扫描版 PDF 可暂不转换，关闭提示后仍停留在原版页面',
+      scanClosed.content === 'page' && scanClosed.barHidden, JSON.stringify(scanClosed));
+    await click(cdp, sid, 'pdf-mode');
+    await sleep(250);
+    await click(cdp, sid, 'pdf-content-text');
+    await sleep(500);
     const scanCached = await evaluate(cdp, sid, `(() => {
       const text = [...document.querySelectorAll('.pdf-text__page')].map((s) => s.innerText ?? '').join('\\n');
       return {
@@ -1535,7 +1597,7 @@ async function main() {
         text,
       };
     })()`);
-    check('扫描版 OCR 结果已持久化缓存，重新打开直接进入文字阅读',
+    check('扫描版 PDF 暂不转换后仍可从模式菜单选择进入文字阅读',
       scanCached.content === 'text' && scanCached.barHidden
       && scanCached.text.includes('Chapter One') && scanCached.text.includes('Chapter Two'),
       JSON.stringify({ content: scanCached.content, barHidden: scanCached.barHidden, text: scanCached.text.slice(0, 120) }));

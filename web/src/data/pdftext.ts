@@ -23,11 +23,22 @@ import { isOcrAvailable, recognizeOcrImage, type OcrLine } from './ocr';
 
 const CACHE_MAX = 3;
 const cache = new Map<string, PdfReflowDocument>();
+/** 记录整篇重排结果来自 OCR（用于再次打开时仍先询问用户是否进入文字阅读）。 */
+const cacheOcr = new Set<string>();
 
 export interface PdfReflowOptions {
   readonly isCancelled?: () => boolean;
   /** OCR 优先从当前阅读页开始向前识别，再回头补前面的页。 */
   readonly startPage?: number;
+  /** 默认 true；为 false 时只探测扫描版与已缓存页并交给 UI 选择，不自动开始 OCR。 */
+  readonly autoRun?: boolean;
+  /** 扫描版且具备离线 OCR 能力时回调：complete 表示整本已识别完成，reflow 可直接用于文本阅读。 */
+  readonly onOcrAvailable?: (info: {
+    readonly done: number;
+    readonly total: number;
+    readonly complete: boolean;
+    readonly reflow: PdfReflowDocument;
+  }) => void;
   /** 即将开始 OCR（已从缓存恢复部分页时也会立刻回调，便于先展示已识别内容）。 */
   readonly onOcrStart?: (info: { readonly done: number; readonly total: number; readonly reflow: PdfReflowDocument }) => void;
   /** 每完成一页 OCR 回调；reflow 含该页结果，尚未识别的页为 pending。 */
@@ -89,11 +100,16 @@ function buildDocFromPages(results: readonly (PdfReflowPage | undefined)[], page
   return { pages, totalPages: pageCount, textPages, charCount, usable };
 }
 
-function storeCache(docId: string, doc: PdfReflowDocument): void {
+function storeCache(docId: string, doc: PdfReflowDocument, fromOcr = false): void {
   cache.set(docId, doc);
+  if (fromOcr) cacheOcr.add(docId);
+  else cacheOcr.delete(docId);
   if (cache.size > CACHE_MAX) {
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+    if (oldest !== undefined) {
+      cache.delete(oldest);
+      cacheOcr.delete(oldest);
+    }
   }
 }
 
@@ -110,7 +126,17 @@ export async function extractPdfReflow(
   options: PdfReflowOptions = {},
 ): Promise<PdfReflowDocument> {
   const cached = cache.get(docId);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined) {
+    if (cacheOcr.has(docId) && cached.usable) {
+      options.onOcrAvailable?.({
+        done: cached.totalPages,
+        total: cached.totalPages,
+        complete: true,
+        reflow: cached,
+      });
+    }
+    return cached;
+  }
   const isCancelled = options.isCancelled ?? (() => false);
 
   const nativeInputs: PdfPageTextInput[] = [];
@@ -190,11 +216,17 @@ export async function extractPdfReflow(
       inputs.push(pageInputs[page - 1] ?? nativeInputs[page - 1] ?? { page, width: 0, height: 0, spans: [] });
     }
     const finalDoc = reflowPdfDocument(inputs);
-    storeCache(docId, finalDoc);
+    storeCache(docId, finalDoc, finalDoc.usable);
+    if (finalDoc.usable) {
+      options.onOcrAvailable?.({ done: total, total, complete: true, reflow: finalDoc });
+    }
     return finalDoc;
   }
 
-  options.onOcrStart?.({ done, total, reflow: partialDoc() });
+  const partial = partialDoc();
+  options.onOcrAvailable?.({ done, total, complete: false, reflow: partial });
+  if (options.autoRun === false) return partial;
+  options.onOcrStart?.({ done, total, reflow: partial });
 
   const startPage = Math.max(1, Math.min(pageCount, Math.floor(options.startPage ?? 1)));
   const orderedTargets = [...targets].sort((a, b) => {
@@ -254,7 +286,7 @@ export async function extractPdfReflow(
     inputs.push(pageInputs[page - 1] ?? nativeInputs[page - 1] ?? { page, width: 0, height: 0, spans: [] });
   }
   const finalDoc = reflowPdfDocument(inputs);
-  storeCache(docId, finalDoc);
+  storeCache(docId, finalDoc, finalDoc.usable);
   options.onOcrDone?.({ reflow: finalDoc, done, total, cancelled: false });
   return finalDoc;
 }

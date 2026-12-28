@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.5.0",
-  "versionCode": 1050099,
+  "version": "1.5.1",
+  "versionCode": 1050199,
   "releasedAt": "2026-12-28",
   "notes": [
-    "扫描版 PDF 自动转文字并整页重排阅读：离线 OCR 逐页识别（Android 内置 ML Kit 中文模型，Web 端本地 Tesseract 兜底），适配双栏词条书版式，词头、[例]/【记】/【搭】与音标释义分段清晰；识别进度可见、可暂停续传，结果按页缓存，关闭后再打开直接进入文字阅读",
-    "新增 PDF 自由涂鸦批注：原版页面与文本重排模式均可使用，支持 6 种颜色、3 档粗细、实时笔迹预览、撤销上一笔、清空本页；批注随页面/段落锚定并持久化保存，刷新、重开或字号重排后仍保留",
-    "设置页升级为分类二级菜单：拆分为阅读、外观、查词、数据与存储、备份与恢复、关于与更新六类，主页只显示分类入口，二级页保留全部原有设置，返回与底部导航同步适配"
+    "大幅精简 APK 体积：只保留现代 Android 手机通用的 arm64-v8a 架构，移除多余三套 ML Kit 原生识别库，安装包从约 60 MB 降到约 31 MB",
+    "扫描版 PDF 不再一打开就自动识别并跳转文字重排：先停留在原版页面，顶部提示可点击「转为文字」或「暂不转换」；已有识别缓存时同样先询问是否「进入文字阅读」",
+    "暂不转换后仍可从阅读模式菜单选择文本重排开始识别；识别中的停止、继续与缓存断点续传保持可用"
   ],
-  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.5.0",
-  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.0/mdlego-1.5.0-android.apk",
+  "releasePageUrl": "https://github.com/Yuvzol0932/Mdlego/releases/tag/v1.5.1",
+  "apkUrl": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk",
   "downloads": [
     {
       "label": "国内高速线路 1（推荐）",
       "hint": "ghfast 加速",
-      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.0/mdlego-1.5.0-android.apk"
+      "url": "https://ghfast.top/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
     },
     {
       "label": "国内高速线路 2",
       "hint": "gh-proxy 加速",
-      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.0/mdlego-1.5.0-android.apk"
+      "url": "https://gh-proxy.com/https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
     },
     {
       "label": "GitHub 官方直连",
       "hint": "海外 / 代理环境",
-      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.0/mdlego-1.5.0-android.apk"
+      "url": "https://github.com/Yuvzol0932/Mdlego/releases/download/v1.5.1/mdlego-1.5.1-android.apk"
     }
   ]
 }
